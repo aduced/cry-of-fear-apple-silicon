@@ -1,0 +1,1194 @@
+diff --git a/engine/client/avi/avi_ffmpeg.c b/engine/client/avi/avi_ffmpeg.c
+index 70f4b2f52255349cb476eb82661ee9fa5f7ed21d..ce5d8dbb6db6929627566b32ad9fe128fabbfe49 100644
+--- a/engine/client/avi/avi_ffmpeg.c
++++ b/engine/client/avi/avi_ffmpeg.c
+@@ -433,8 +433,10 @@ qboolean AVI_Think( movie_state_t *Avi )
+ 
+ 	if( redraw )
+ 	{
++		byte *planes[4] = { Avi->dst };
++		int strides[4] = { Avi->dst_linesize };
+ 		psws_scale( Avi->sws_ctx, (void*)Avi->vframe_copy->data, Avi->vframe_copy->linesize, 0, Avi->video_ctx->height,
+-			&Avi->dst, &Avi->dst_linesize );
++			planes, strides );
+ 		pav_frame_unref( Avi->vframe_copy );
+ 	}
+ 
+@@ -475,38 +477,38 @@ void AVI_OpenVideo( movie_state_t *Avi, const char *filename, qboolean load_audi
+ 	if(( ret = pavformat_open_input( &Avi->fmt_ctx, filename, NULL, NULL )) < 0 )
+ 	{
+ 		AVI_SpewAvError( quiet, "avformat_open_input", ret );
+-		return;
++		goto fail;
+ 	}
+ 
+ 	if(( ret = pavformat_find_stream_info( Avi->fmt_ctx, NULL )) < 0 )
+ 	{
+ 		AVI_SpewAvError( quiet, "avformat_find_stream_info", ret );
+-		return;
++		goto fail;
+ 	}
+ 
+ 	if( !( Avi->pkt = pav_packet_alloc( )))
+ 	{
+ 		AVI_SpewAvError( quiet, "av_packet_alloc", 0 );
+-		return;
++		goto fail;
+ 	}
+ 
+ 	if( !( Avi->vframe = pav_frame_alloc( )))
+ 	{
+ 		AVI_SpewAvError( quiet, "av_frame_alloc (video)", 0 );
+-		return;
++		goto fail;
+ 	}
+ 
+ 	if( !( Avi->vframe_copy = pav_frame_alloc( )))
+ 	{
+ 		AVI_SpewAvError( quiet, "av_frame_alloc (video)", 0 );
+-		return;
++		goto fail;
+ 	}
+ 
+ 
+ 	Avi->video_stream = AVI_OpenCodecContext( &Avi->video_ctx, Avi->fmt_ctx, AVMEDIA_TYPE_VIDEO, quiet );
+ 
+ 	if( Avi->video_stream < 0 )
+-		return;
++		goto fail;
+ 
+ 	Avi->xres     = Avi->video_ctx->width;
+ 	Avi->yres     = Avi->video_ctx->height;
+@@ -520,7 +522,7 @@ void AVI_OpenVideo( movie_state_t *Avi, const char *filename, qboolean load_audi
+ 		Avi->xres, Avi->yres, AV_PIX_FMT_BGR0, SWS_POINT, NULL, NULL, NULL )))
+ 	{
+ 		AVI_SpewAvError( quiet, "sws_getContext", 0 );
+-		return;
++		goto fail;
+ 	}
+ 
+ 	byte *dst[4];
+@@ -528,7 +530,7 @@ void AVI_OpenVideo( movie_state_t *Avi, const char *filename, qboolean load_audi
+ 	if(( ret = pav_image_alloc( dst, dst_linesize, Avi->xres, Avi->yres, AV_PIX_FMT_BGR0, 1 )) < 0 )
+ 	{
+ 		AVI_SpewAvError( quiet, "av_image_alloc", ret );
+-		return;
++		goto fail;
+ 	}
+ 
+ 	Avi->dst = dst[0];
+@@ -539,14 +541,14 @@ void AVI_OpenVideo( movie_state_t *Avi, const char *filename, qboolean load_audi
+ 		if( !( Avi->aframe = pav_frame_alloc( )))
+ 		{
+ 			AVI_SpewAvError( quiet, "av_frame_alloc (audio)", 0 );
+-			return;
++			goto fail;
+ 		}
+ 
+ 		Avi->audio_stream = AVI_OpenCodecContext( &Avi->audio_ctx, Avi->fmt_ctx, AVMEDIA_TYPE_AUDIO, quiet );
+ 
+ 		// audio stream was requested but it wasn't found
+ 		if( Avi->audio_stream < 0 )
+-			return;
++			goto fail;
+ 
+ 		Avi->channels = Q_min( Avi->audio_ctx->ch_layout.nb_channels, 2 );
+ 		if( Avi->audio_ctx->sample_fmt == AV_SAMPLE_FMT_U8 || Avi->audio_ctx->sample_fmt == AV_SAMPLE_FMT_U8P )
+@@ -558,22 +560,25 @@ void AVI_OpenVideo( movie_state_t *Avi, const char *filename, qboolean load_audi
+ 			&Avi->audio_ctx->ch_layout, Avi->audio_ctx->sample_fmt, Avi->audio_ctx->sample_rate, 0, 0 )) < 0 )
+ 		{
+ 			AVI_SpewAvError( quiet, "swr_alloc_set_opts2", ret );
+-			return;
++			goto fail;
+ 		}
+ 
+ 		if(( ret = pswr_init( Avi->swr_ctx )) < 0 )
+ 		{
+ 			AVI_SpewAvError( quiet, "swr_init", ret );
+-			return;
++			goto fail;
+ 		}
+ 	}
+ 
+ 	Avi->active = true;
++	return;
++fail:
++	AVI_CloseVideo( Avi );
+ }
+ 
+ void AVI_CloseVideo( movie_state_t *Avi )
+ {
+-	if( Avi->active )
++	if( Avi->active || Avi->fmt_ctx )
+ 	{
+ 		if( Avi->cached_audio )
+ 			Mem_Free( Avi->cached_audio );
+diff --git a/engine/client/cl_font.c b/engine/client/cl_font.c
+index 35c2939c3ebfb7f302af18d1e86537558f08d7d6..edc4a1049e2cf469c9789952655e6a439d90f7ca 100644
+--- a/engine/client/cl_font.c
++++ b/engine/client/cl_font.c
+@@ -39,6 +39,9 @@ qboolean CL_FixedFont( cl_font_t *font )
+ 
+ static int CL_LoadFontTexture( const char *fontname, uint texFlags, int *width )
+ {
++	if( !Q_stricmp( fontname, "gfx/conchars" ) && g_fsapi.FileExists( "gfx/conchars.png", false ))
++		fontname = "gfx/conchars.png";
++
+ 	if( !g_fsapi.FileExists( fontname, false ))
+ 		return 0;
+ 
+diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
+index 82c63e007ef92c85a4cecaed6a968de49e6f655f..34b9c32b57858aea8a74049ed3d0ff14ca54f967 100644
+--- a/engine/client/cl_main.c
++++ b/engine/client/cl_main.c
+@@ -23,7 +23,6 @@ GNU General Public License for more details.
+ #include "library.h"
+ #include "vid_common.h"
+ #include "pm_local.h"
+-#include "multi_emulator.h"
+ 
+ #define CL_CONNECTION_TIMEOUT 15.0f
+ #define CL_CONNECTION_RETRIES 5
+@@ -97,7 +96,7 @@ static CVAR_DEFINE_AUTO( topcolor, "0", FCVAR_USERINFO|FCVAR_ARCHIVE|FCVAR_FILTE
+ static CVAR_DEFINE_AUTO( bottomcolor, "0", FCVAR_USERINFO|FCVAR_ARCHIVE|FCVAR_FILTERABLE, "player bottom color" );
+ CVAR_DEFINE_AUTO( rate, "25000", FCVAR_USERINFO|FCVAR_ARCHIVE|FCVAR_FILTERABLE, "player network rate" );
+ 
+-CVAR_DEFINE_AUTO( cl_ticket_generator, "revemu2013", FCVAR_ARCHIVE|FCVAR_PRIVILEGED, "you wouldn't steal a car" );
++CVAR_DEFINE_AUTO( cl_ticket_generator, "off", FCVAR_READ_ONLY, "Offline campaign build" );
+ static CVAR_DEFINE_AUTO( cl_advertise_engine_in_name, "1", FCVAR_ARCHIVE|FCVAR_PRIVILEGED, "add [Xash3D] to the nickname when connecting to GoldSrc servers" );
+ static CVAR_DEFINE_AUTO( cl_log_outofband, "0", FCVAR_ARCHIVE, "log out of band messages, can be useful for server admins and for engine debugging" );
+ static CVAR_DEFINE_AUTO( cl_autorecord, "0", 0, "automatically start recording a demo after joining the server" );
+@@ -1178,32 +1177,6 @@ static void CL_GetCDKey( char *protinfo, size_t protinfosize )
+ 	Info_SetValueForKey( protinfo, "cdkey", key, protinfosize );
+ }
+ 
+-static void CL_WriteSteamTicket( sizebuf_t *send )
+-{
+-	string key;
+-	netadr_t adr = { .type = NA_LOOPBACK, }; // goldsrc servers don't get unique key as xashid isn't sent raw to them
+-	uint32_t crc;
+-	char buf[768] = { 0 }; // setti and steamemu return 768
+-	int i = sizeof( buf );
+-
+-	if( !Q_strcmp( cl_ticket_generator.string, "null" ))
+-	{
+-		MSG_WriteBytes( send, buf, 512 ); // specifically 512 bytes of zeros
+-		return;
+-	}
+-
+-	ID_GetMD5ForAddress( key, adr, sizeof( key ));
+-	CRC32_Init( &crc );
+-	CRC32_ProcessBuffer( &crc, key, Q_strlen( key ));
+-	crc = CRC32_Final( crc );
+-	i = GenerateRevEmu2013( buf, key, crc );
+-	MSG_WriteBytes( send, buf, i );
+-
+-	// RevEmu2013: pTicket[1] = revHash (low), pTicket[5] = 0x01100001 (high)
+-	*(uint32_t*)cls.steamid = LittleLong( ((uint32_t*)buf)[1] );
+-	*(uint32_t*)(cls.steamid + 4) = LittleLong( ((uint32_t*)buf)[5] );
+-}
+-
+ void CL_SendGoldSrcConnectPacket( netadr_t adr, int challenge, const void *ticket, size_t ticketlen )
+ {
+ 	sizebuf_t send;
+@@ -1225,10 +1198,12 @@ void CL_SendGoldSrcConnectPacket( netadr_t adr, int challenge, const void *ticke
+ 	MSG_WriteStringf( &send, C2S_CONNECT" %i %i \"%s\" \"%s\"\n",
+ 		PROTOCOL_GOLDSRC_VERSION, challenge, protinfo, cls.userinfo );
+ 	MSG_SeekToBit( &send, -8, SEEK_CUR ); // rewrite null terminator
+-	if( ticket == NULL )
+-		CL_WriteSteamTicket( &send );
+-	else
+-		MSG_WriteBytes( &send, ticket, ticketlen );
++	if( !ticket || !ticketlen )
++	{
++		Con_Printf( "GoldSrc online authentication is unavailable in this build.\n" );
++		return;
++	}
++	MSG_WriteBytes( &send, ticket, ticketlen );
+ 
+ 	if( MSG_CheckOverflow( &send ))
+ 		Con_Printf( S_ERROR "%s: %s overflow!\n", __func__, MSG_GetName( &send ) );
+diff --git a/engine/client/cl_scrn.c b/engine/client/cl_scrn.c
+index 742204298a6e79a06e947e9a99fdb067dd5d39b0..0b6e531b025418287cb770c7b4c0906ef1e6cd52 100644
+--- a/engine/client/cl_scrn.c
++++ b/engine/client/cl_scrn.c
+@@ -890,6 +890,14 @@ void SCR_VidInit( void )
+ 	// Remove when clgame.scrInfo is refactored out.
+ 	CL_GetScreenInfo( NULL );
+ 
++	#if XASH_APPLE && !XASH_IOS
++	if( clgame.hInstance && cls.state == ca_active && getenv( "COF_NATIVE_BUNDLE" ) )
++	{
++		if( gameui.hInstance ) gameui.dllFuncs.pfnVidInit();
++		Con_VidInit();
++		return;
++	}
++#endif
+ 	// notify vgui about screen size change
+ 	if( clgame.hInstance )
+ 	{
+diff --git a/engine/client/cl_video.c b/engine/client/cl_video.c
+index d5c8fd2bc1a169f7bab904b62a7f763babf97b8d..beba4a50cbb665a240a03f8553da478959272486 100644
+--- a/engine/client/cl_video.c
++++ b/engine/client/cl_video.c
+@@ -26,6 +26,15 @@ AVI PLAYING
+ 
+ static movie_state_t	*cin_state;
+ static int		cin_texture;
++static qboolean cof_menu_pending;
++static void CoF_FinishBoot( void )
++{
++	if( cof_menu_pending ) {
++		cof_menu_pending = false;
++		Cbuf_AddText( "map c_game_menu1\n" );
++	}
++	CL_CheckStartupDemos();
++}
+ 
+ /*
+ ==================
+@@ -43,16 +52,16 @@ qboolean SCR_NextMovie( void )
+ 	{
+ 		S_StopAllSounds( true );
+ 		SCR_StopCinematic();
+-		CL_CheckStartupDemos();
++		CoF_FinishBoot();
+ 		return false; // don't play movies
+ 	}
+ 
+-	if( !cls.movies[cls.movienum][0] || cls.movienum == MAX_MOVIES )
++	if( cls.movienum >= MAX_MOVIES || !cls.movies[cls.movienum][0] )
+ 	{
+ 		S_StopAllSounds( true );
+ 		SCR_StopCinematic();
+ 		cls.movienum = -1;
+-		CL_CheckStartupDemos();
++		CoF_FinishBoot();
+ 		return false;
+ 	}
+ 
+@@ -84,6 +93,8 @@ static void SCR_CreateStartupVids( void )
+ void SCR_CheckStartupVids( void )
+ {
+ 	int	c = 0;
++	cof_menu_pending = getenv( "COF_NATIVE_BUNDLE" ) && !Sys_CheckParm( "-no3dmenu" )
++		&& GameState->nextstate == STATE_RUNFRAME && !Sys_CheckParm( "+map" ) && !Sys_CheckParm( "+load" );
+ 	byte *afile;
+ 	char *pfile;
+ 	string	token;
+@@ -93,7 +104,7 @@ void SCR_CheckStartupVids( void )
+ 	{
+ 		// don't run movies where we in developer-mode
+ 		cls.movienum = -1;
+-		CL_CheckStartupDemos();
++		CoF_FinishBoot();
+ 		return;
+ 	}
+ #endif
+@@ -102,7 +113,7 @@ void SCR_CheckStartupVids( void )
+ 	{
+ 		// don't run movies where we in developer-mode
+ 		cls.movienum = -1;
+-		CL_CheckStartupDemos();
++		CoF_FinishBoot();
+ 		return;
+ 	}
+ 
+@@ -110,13 +121,15 @@ void SCR_CheckStartupVids( void )
+ 		SCR_CreateStartupVids();
+ 
+ 	afile = FS_LoadFile( DEFAULT_VIDEOLIST_PATH, NULL, false );
+-	if( !afile ) return; // something bad happens
++	if( !afile ) { CoF_FinishBoot(); return; }
+ 
+ 	pfile = (char *)afile;
+ 
+ 	while(( pfile = COM_ParseFile( pfile, token, sizeof( token ))) != NULL )
+ 	{
+-		Q_strncpy( cls.movies[c], token, sizeof( cls.movies[0] ));
++		const char *video = token;
++		if( !Q_strnicmp( token, "cryoffear/media/", 16 )) video += 10;
++		Q_strncpy( cls.movies[c], video, sizeof( cls.movies[0] ));
+ 
+ 		if( ++c > MAX_MOVIES - 1 )
+ 		{
+@@ -131,6 +144,7 @@ void SCR_CheckStartupVids( void )
+ 	cls.movienum = 0;
+ 	SCR_NextMovie ();
+ 	Cbuf_Execute();
++	if( cls.state != ca_cinematic ) CoF_FinishBoot();
+ }
+ 
+ /*
+@@ -157,6 +171,7 @@ void SCR_RunCinematic( void )
+ 		Key_SetKeyDest( key_menu );
+ 		S_StopStreaming();
+ 		cls.movienum = -1;
++		CoF_FinishBoot();
+ 		cls.signon = 0;
+ 		return;
+ 	}
+@@ -170,6 +185,43 @@ Returns true if a cinematic is active, meaning the view rendering
+ should be skipped
+ ==================
+ */
++static int lastMovieWidth, lastMovieHeight;
++static void SCR_FitMovie( int w, int h )
++{
++	int x, y;
++	double video_ratio, screen_ratio, scale;
++	lastMovieWidth = refState.width;
++	lastMovieHeight = refState.height;
++	video_ratio = (double)w / (double)h;
++	screen_ratio = (double)refState.width / (double)refState.height;
++
++	if( video_ratio < screen_ratio )
++		scale = (double)refState.height / (double)h;
++	else
++		scale = (double)refState.width / (double)w;
++
++	w = Q_rint( w * scale );
++	h = Q_rint( h * scale );
++
++	if( video_ratio < screen_ratio )
++	{
++		x = (refState.width - w) / 2.0;
++		y = 0;
++	}
++	else
++	{
++		x = 0;
++		y = (refState.height - h) / 2.0;
++	}
++
++	AVI_SetParm( cin_state,
++		AVI_RENDER_X, x,
++		AVI_RENDER_Y, y,
++		AVI_RENDER_W, w,
++		AVI_RENDER_H, h,
++		AVI_PARM_LAST );
++}
++
+ qboolean SCR_DrawCinematic( void )
+ {
+ 	if( !ref.initialized )
+@@ -178,6 +230,12 @@ qboolean SCR_DrawCinematic( void )
+ 	ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
+ 	ref.dllFuncs.R_DrawStretchPic( 0, 0, refState.width, refState.height, 0, 0, 1, 1, R_GetBuiltinTexture( REF_BLACK_TEXTURE ));
+ 
++	if( refState.width != lastMovieWidth || refState.height != lastMovieHeight )
++	{
++		int w, h;
++		if( AVI_GetVideoInfo( cin_state, &w, &h, NULL ) && w > 0 && h > 0 )
++			SCR_FitMovie( w, h );
++	}
+ 	if( !AVI_Think( cin_state ))
+ 		return SCR_NextMovie();
+ 
+@@ -191,11 +249,10 @@ SCR_PlayCinematic
+ */
+ qboolean SCR_PlayCinematic( const char *arg )
+ {
+-	int x, y, w, h;
++	int w, h;
+ 	const char	*fullpath = FS_GetDiskPath( arg, false );
+-	double video_ratio, screen_ratio, scale;
+ 
+-	if( FS_FileExists( arg, false ) && !fullpath )
++	if( !fullpath )
+ 	{
+ 		Con_Printf( S_ERROR "Couldn't load %s from packfile. Please extract it\n", arg );
+ 		return false;
+@@ -208,27 +265,7 @@ qboolean SCR_PlayCinematic( const char *arg )
+ 		return false;
+ 	}
+ 
+-	video_ratio = (double)w / (double)h;
+-	screen_ratio = (double)refState.width / (double)refState.height;
+-
+-	if( video_ratio < screen_ratio )
+-		scale = (double)refState.height / (double)h;
+-	else
+-		scale = (double)refState.width / (double)w;
+-
+-	w = Q_rint( w * scale );
+-	h = Q_rint( h * scale );
+-
+-	if( video_ratio < screen_ratio )
+-	{
+-		x = (refState.width - w) / 2.0;
+-		y = 0;
+-	}
+-	else
+-	{
+-		x = 0;
+-		y = (refState.height - h) / 2.0;
+-	}
++	SCR_FitMovie( w, h );
+ 
+ 	if( AVI_HaveAudioTrack( cin_state ))
+ 	{
+@@ -237,12 +274,7 @@ qboolean SCR_PlayCinematic( const char *arg )
+ 		S_StartStreaming();
+ 	}
+ 
+-	AVI_SetParm( cin_state,
+-		AVI_RENDER_X, x,
+-		AVI_RENDER_Y, y,
+-		AVI_RENDER_W, w,
+-		AVI_RENDER_H, h,
+-		AVI_PARM_LAST );
++	Con_Printf( "Playing %s (source %dx%d)\n", arg, w, h );
+ 
+ 	UI_SetActiveMenu( false );
+ 	cls.state = ca_cinematic;
+diff --git a/engine/client/dll_int/cl_game.c b/engine/client/dll_int/cl_game.c
+index 495245d76ef827d5b29aceda6d0024413cd671a7..6165127dd6a999bac33549e6fe29cc349241a2c5 100644
+--- a/engine/client/dll_int/cl_game.c
++++ b/engine/client/dll_int/cl_game.c
+@@ -1691,6 +1691,24 @@ int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
+ 		ClearBits( clgame.scrInfo.iFlags, SCRINFO_STRETCHED );
+ 	}
+ 
++	#if XASH_APPLE && !XASH_IOS
++	if( getenv( "COF_NATIVE_BUNDLE" ) && refState.width && refState.height )
++	{
++		static int panelWidth, panelHeight;
++		if( !panelWidth )
++		{
++			float factor = bound( 800.0f / refState.width, 1.f, 1600.0f / refState.width );
++			factor = Q_max( factor, 600.0f / refState.height );
++			panelWidth = Q_rint( refState.width * factor );
++			panelHeight = Q_rint( refState.height * factor );
++			Con_Printf( "Logical HUD %dx%d, drawable %dx%d\n", panelWidth, panelHeight, refState.width, refState.height );
++		}
++		clgame.scrInfo.iWidth = panelWidth;
++		clgame.scrInfo.iHeight = panelHeight;
++		if( panelWidth != refState.width || panelHeight != refState.height )
++			SetBits( clgame.scrInfo.iFlags, SCRINFO_STRETCHED );
++	}
++#endif
+ 	if( !pscrinfo ) return 0;
+ 
+ 	if( pscrinfo->iSize != clgame.scrInfo.iSize )
+@@ -4024,6 +4042,9 @@ qboolean CL_LoadProgs( const char *name )
+ 	qboolean valid_single_export = false;
+ 	qboolean missed_exports = false;
+ 	qboolean try_internal_vgui_support = GI->internal_vgui_support;
++#if XASH_APPLE
++	if( getenv( "COF_NATIVE_BUNDLE" )) try_internal_vgui_support = true;
++#endif
+ 
+ 	if( clgame.hInstance ) CL_UnloadProgs();
+ 
+diff --git a/engine/client/dll_int/cl_gameui.c b/engine/client/dll_int/cl_gameui.c
+index 1f83e67361fc0f6347886be2b4d5a5b517b4a2f4..e64f5e280a6202a7e74c363c581c5869ea44684b 100644
+--- a/engine/client/dll_int/cl_gameui.c
++++ b/engine/client/dll_int/cl_gameui.c
+@@ -1010,6 +1010,9 @@ pfnCheckGameDll
+ */
+ static int GAME_EXPORT pfnCheckGameDll( void )
+ {
++#if XASH_APPLE && !XASH_IOS
++	if( getenv( "COF_NATIVE_BUNDLE" )) return true;
++#endif
+ #ifdef XASH_INTERNAL_GAMELIBS
+ 	return true;
+ #else
+diff --git a/engine/client/dll_int/ref_common.c b/engine/client/dll_int/ref_common.c
+index 8ea38dc50cf15b6746c6acc98eb73e7276ce53ad..dae44f71f1e4e5cfea26e354d2eed2433db67091 100644
+--- a/engine/client/dll_int/ref_common.c
++++ b/engine/client/dll_int/ref_common.c
+@@ -124,8 +124,14 @@ void R_SetupSky( const char *name )
+ 		loadname[len - 1] = '\0';
+ 
+ 	// to prevent infinite recursion if default skybox was missed
+-	if( !CheckSkybox( loadname, sidenames ) && Q_stricmp( name, DEFAULT_SKYBOX_NAME ))
++	if( !CheckSkybox( loadname, sidenames ))
+ 	{
++		if( !Q_stricmp( name, DEFAULT_SKYBOX_NAME ))
++		{
++			ref.dllFuncs.R_SetupSky( NULL );
++			ClearBits( world.flags, FWORLD_CUSTOM_SKYBOX );
++			return;
++		}
+ 		Con_Reportf( S_WARN "missed or incomplete skybox '%s'\n", name );
+ 		R_SetupSky( DEFAULT_SKYBOX_NAME ); // force to default
+ 		return;
+diff --git a/engine/client/input/input.c b/engine/client/input/input.c
+index 77afcc2381d1977a0a0705dbeaac054cc5824397..8e37943a1dfe81073d731aa9ad5c4413880c1bc9 100644
+--- a/engine/client/input/input.c
++++ b/engine/client/input/input.c
+@@ -351,7 +351,7 @@ IN_MouseMove
+ */
+ static void IN_MouseMove( void )
+ {
+-	static int oldx, oldy;
++	static int oldx, oldy, oldw, oldh;
+ 
+ 	if( !in_mouseinitialized )
+ 		return;
+@@ -368,11 +368,13 @@ static void IN_MouseMove( void )
+ 	Platform_GetMousePos( &x, &y );
+ 
+ 	// touchscreen moves the cursor on its own, don't drag it back to where the mouse is left
+-	if( x == oldx && y == oldy )
++	if( x == oldx && y == oldy && refState.width == oldw && refState.height == oldh )
+ 		return;
+ 
+ 	oldx = x;
+ 	oldy = y;
++	oldw = refState.width;
++	oldh = refState.height;
+ 
+ 	VGui_MouseMove( x, y );
+ 
+diff --git a/engine/client/sound/s_load.c b/engine/client/sound/s_load.c
+index 25e1e8853ffbb555c62d54d3b7ca230e794ea97c..6106d86cbf8b8fb759d6c9b6a918977ab74f276d 100644
+--- a/engine/client/sound/s_load.c
++++ b/engine/client/sound/s_load.c
+@@ -119,10 +119,26 @@ wavdata_t *S_LoadSound( sfx_t *sfx )
+ 		if( s_warn_late_precache.value > 0 && cls.state == ca_active )
+ 			Con_Printf( S_WARN "%s: late precache of %s\n", __func__, sfx->name );
+ 
+-		if( sfx->name[0] == '*' )
+-			sc = FS_LoadSound( sfx->name + 1, NULL, 0 );
+-		else
+-			sc = FS_LoadSound( sfx->name, NULL, 0 );
++		const char *name = sfx->name[0] == '*' ? sfx->name + 1 : sfx->name;
++
++		if( COM_StringEmpty( COM_FileExtension( name )))
++		{
++			string path;
++			if( Q_snprintf( path, sizeof( path ), DEFAULT_SOUNDPATH "%s", name ) > 0 )
++			{
++				fs_offset_t size = 0;
++				byte *data = FS_LoadFile( path, &size, false );
++				if( data )
++				{
++					if( size >= 12 && !memcmp( data, "RIFF", 4 ) && !memcmp( data + 8, "WAVE", 4 ))
++						sc = FS_LoadSound( "#extensionless.wav", data, (size_t)size );
++					Mem_Free( data );
++				}
++			}
++		}
++
++		if( !sc )
++			sc = FS_LoadSound( name, NULL, 0 );
+ 	}
+ 
+ 	if( !sc ) sc = S_CreateDefaultSound();
+diff --git a/engine/client/vgui/vgui_draw.c b/engine/client/vgui/vgui_draw.c
+index 6f3c363007a0a4fcfc41532eefdbeefaa741a3e6..05b71ed2303dff64585bb7982fe65e9a932adb26 100644
+--- a/engine/client/vgui/vgui_draw.c
++++ b/engine/client/vgui/vgui_draw.c
+@@ -504,6 +504,13 @@ void VGui_Startup( HINSTANCE clientInstance, int width, int height )
+ 	else if( width <= 1280 ) width = 1280;
+ 	else if( width <= 1600 ) width = 1600;
+ 
++	#if XASH_APPLE && !XASH_IOS
++	if( getenv( "COF_NATIVE_BUNDLE" ) && clgame.scrInfo.iWidth > 0 )
++	{
++		width = clgame.scrInfo.iWidth;
++		height = clgame.scrInfo.iHeight;
++	}
++#endif
+ 	if( clientInstance )
+ 	{
+ 		if( vgui.dllFuncs.ClientStartup )
+diff --git a/engine/client/vid_common.c b/engine/client/vid_common.c
+index aea8bb4aa09558f5dd7742e402f1cc066614076d..c4c6cd7ce78fb03124f03ce4eb9b8bb48d04eb53 100644
+--- a/engine/client/vid_common.c
++++ b/engine/client/vid_common.c
+@@ -119,9 +119,15 @@ void VID_CheckChanges( void )
+ 
+ 	if( host.renderinfo_changed )
+ 	{
++#if XASH_APPLE
++		const int oldWidth = refState.width, oldHeight = refState.height;
++#endif
+ 		if( VID_SetMode( ))
+ 		{
+-			SCR_VidInit(); // tell the client.dll what vid_mode has changed
++#if XASH_APPLE
++			if( oldWidth == refState.width && oldHeight == refState.height )
++#endif
++				SCR_VidInit();
+ 		}
+ 		else
+ 		{
+diff --git a/engine/common/host.c b/engine/common/host.c
+index 810ad3a634a9ca4b5b1660958d70537620dee98d..73a4408b1c7374d1e8a82c8393a34d1ec85384aa 100644
+--- a/engine/common/host.c
++++ b/engine/common/host.c
+@@ -1171,6 +1171,13 @@ int EXPORT Host_Main( int argc, char **argv, const char *progname, int bChangeGa
+ 			Cbuf_Execute();
+ 		}
+ 
++#if XASH_APPLE
++		if( getenv( "COF_NATIVE_BUNDLE" ) )
++		{
++			Cbuf_AddText( "exec valve.rc\n" );
++			Cbuf_Execute();
++		}
++#endif
+ 		// exec all files from userconfig.d
+ 		Cbuf_AddText( "userconfigd\n" );
+ 		Cbuf_Execute();
+@@ -1223,10 +1230,29 @@ int EXPORT Host_Main( int argc, char **argv, const char *progname, int bChangeGa
+ 	PS4_AllowHideSplash( );
+ #endif
+ 
++#if XASH_APPLE && !XASH_DEDICATED
++	const qboolean smoke = getenv( "COF_TEST_ROOT" ) && Sys_CheckParm( "-offscreen" ) && Sys_CheckParm( "-cofsmoke" );
++	const double smokeStart = oldtime;
++	int step = 0;
++	static const struct { double at; const char *cmd; } steps[] = {
++		{ 2.5, "screenshot video1.png" }, { 7.9, "screenshot video2.png" },
++		{ 14, "screenshot boot.png" }, { 15, "map c_apartment1" },
++		{ 29, "screenshot before.png" }, { 30, "vid_setmode 1280 720" },
++		{ 32, "screenshot resized.png" }, { 33, "savehack cofsave1" },
++		{ 35, "load cofsave1" }, { 38, "screenshot restored.png" }, { 39, "quit" }
++	};
++#endif
+ 	// main window message loop
+ 	while( host.status != HOST_CRASHED )
+ 	{
+ 		double newtime = Platform_DoubleTime();
++#if XASH_APPLE && !XASH_DEDICATED
++		if( smoke && step < (int)(sizeof steps / sizeof *steps) && newtime - smokeStart >= steps[step].at )
++		{
++			Con_Printf( "[smoke] %.2fs frame %d %s\n", newtime-smokeStart, host.framecount, steps[step].cmd );
++			Cbuf_AddTextf( "%s\n", steps[step++].cmd );
++		}
++#endif
+ 		COM_Frame( newtime - oldtime );
+ 		oldtime = newtime;
+ 	}
+diff --git a/engine/common/hpak.c b/engine/common/hpak.c
+index a142976929aaef4c3de5fff98eab33e37ff769d8..7c58582875396dac55b39ab0e1d164f1aedab33c 100644
+--- a/engine/common/hpak.c
++++ b/engine/common/hpak.c
+@@ -35,6 +35,12 @@ static hpak_info_t	hash_pack_info;
+ 
+ static void HPAK_MaxSize_f( void )
+ {
++	if( getenv( "COF_NATIVE_BUNDLE" ) && Cmd_Argc() == 2 && Q_isdigit( Cmd_Argv( 1 ))
++		&& Q_strlen( Cmd_Argv( 1 )) <= 4 && Q_atoi( Cmd_Argv( 1 )) <= 2047 )
++	{
++		Cvar_DirectSetValue( &hpk_maxsize, Q_atoi( Cmd_Argv( 1 )));
++		return;
++	}
+ 	Con_Printf( S_ERROR "hpk_maxsize is deprecated, use hpk_max_size\n" );
+ }
+ 
+diff --git a/engine/common/mod_bmodel.c b/engine/common/mod_bmodel.c
+index d1fe48e26007fc17151c854edcc6a9a66d1782a6..45a786bf7dabb7d39cbd97560fd843f91b2e65e0 100644
+--- a/engine/common/mod_bmodel.c
++++ b/engine/common/mod_bmodel.c
+@@ -3147,8 +3147,8 @@ static void Mod_LoadTextures( model_t *mod, dbspmodel_t *bmod )
+ 	// release old sky layers first
+ 	if( !Host_IsDedicated() && bmod->isworld )
+ 	{
+-		ref.dllFuncs.GL_FreeTexture( R_GetBuiltinTexture( "alpha_sky" ));
+-		ref.dllFuncs.GL_FreeTexture( R_GetBuiltinTexture( "solid_sky" ));
++		GL_FreeImage( "alpha_sky" );
++		GL_FreeImage( "solid_sky" );
+ 	}
+ #endif
+ 
+diff --git a/engine/common/net_encode.c b/engine/common/net_encode.c
+index 64bc35e78d1c61e329f57bf3554823bba90e62c3..3a997255c1bb5a3016fbb4a2d5dcde798d0b51f9 100644
+--- a/engine/common/net_encode.c
++++ b/engine/common/net_encode.c
+@@ -684,6 +684,24 @@ static qboolean Delta_ParseField( char **delta_script, const delta_info_t *dt, d
+ 	const delta_field_t *pFieldInfo = Delta_FindFieldInfo( dt->pInfo, token, dt->maxFields );
+ 	if( !pFieldInfo )
+ 	{
++		if( getenv( "COF_NATIVE_BUNDLE" ) && dt == &dt_info[DT_USERCMD_T] &&
++			!bPost && !Q_strcmp( token, "is_donator" ))
++		{
++			const char *suffix[] = { ",", "DT_INTEGER", ",", "3", ",", "1.0", ")" };
++			char *next = *delta_script;
++			string part;
++			for( int i = 0; i < ARRAYSIZE( suffix ); i++ )
++			{
++				next = COM_ParseFile( next, part, sizeof( part ));
++				if( !next || Q_strcmp( part, suffix[i] ))
++					break;
++				if( i == ARRAYSIZE( suffix ) - 1 )
++				{
++					*delta_script = next;
++					return false;
++				}
++			}
++		}
+ 		Con_DPrintf( S_ERROR "%s: unable to find field %s\n", __func__, token );
+ 		return false;
+ 	}
+diff --git a/engine/platform/posix/lib_posix.c b/engine/platform/posix/lib_posix.c
+index 3698d2e493c6a81843e79a9399037559189d74cc..f873f1eb041241670f4eea56b3734439437877b5 100644
+--- a/engine/platform/posix/lib_posix.c
++++ b/engine/platform/posix/lib_posix.c
+@@ -284,6 +284,30 @@ void *COM_LoadLibrary( const char *dllname, int build_ordinals_table, qboolean d
+ {
+ 	COM_ResetLibraryError();
+ 
++	#if XASH_APPLE && !XASH_IOS
++	if( getenv( "COF_NATIVE_BUNDLE" ))
++	{
++		const char *base = COM_FileWithoutPath( dllname );
++		const char *file = NULL;
++		if( !Q_stricmp( base, "filesystem_stdio.dylib" )) file = "filesystem_stdio.dylib";
++		else if( !Q_stricmp( base, "libref_gl.dylib" )) file = "libref_gl.dylib";
++		else if( !Q_stricmp( base, "libmenu.dylib" ) || !Q_stricmp( base, "menu_arm64.dylib" )) file = "libmenu.dylib";
++		else if( !Q_stricmp( base, "client_arm64.dylib" )) file = "client_arm64.dylib";
++		else if( !Q_stricmp( base, "hl_arm64.dylib" )) file = "hl_arm64.dylib";
++		if( !file )
++		{
++			COM_PushLibraryError( "Module not available in this app" );
++			return NULL;
++		}
++		char module[160];
++		Q_snprintf( module, sizeof( module ), "@executable_path/../Frameworks/%s", file );
++		void *handle = dlopen( module, RTLD_NOW | RTLD_LOCAL );
++		if( !handle ) COM_PushLibraryError( dlerror() );
++		else fprintf( stderr, "[native] Loaded %s\n", file );
++		return handle;
++	}
++#endif
++
+ 	// platforms where gameinfo mechanism is impossible
+ #ifdef Platform_POSIX_LoadLibrary
+ 	return Platform_POSIX_LoadLibrary( dllname );
+diff --git a/engine/platform/sdl2/host_sdl2.c b/engine/platform/sdl2/host_sdl2.c
+index 1b7054d9638a07d1e112a9eedad90fa4d22c3200..fb618f38adce4f829e02279ed37ddc28e44e0c23 100644
+--- a/engine/platform/sdl2/host_sdl2.c
++++ b/engine/platform/sdl2/host_sdl2.c
+@@ -190,6 +190,10 @@ static void SDLash_MouseEvent( SDL_MouseButtonEvent button )
+ 	else
+ 		down = 1;
+ 
++#if XASH_APPLE && !XASH_IOS
++	if( host.mouse_visible && cls.key_dest == key_game && clgame.scrInfo.iWidth && clgame.scrInfo.iHeight )
++		VGui_MouseMove( button.x * refState.scale_x, button.y * refState.scale_y );
++#endif
+ 	switch( button.button )
+ 	{
+ 	case SDL_BUTTON_LEFT:
+@@ -237,6 +241,52 @@ static void SDLash_InputEvent( SDL_TextInputEvent input )
+ 	}
+ }
+ 
++#if XASH_APPLE && !XASH_IOS
++static qboolean windowNeedsSync;
++
++static void SDLash_SyncWindow( void )
++{
++	if( !windowNeedsSync || !host.hWnd || host.status != HOST_FRAME || host.renderinfo_changed )
++		return;
++
++	Uint32 flags = SDL_GetWindowFlags( host.hWnd );
++	if( flags & ( SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN ))
++		return;
++
++	int w, h;
++	SDL_GetWindowSize( host.hWnd, &w, &h );
++	if( w <= 0 || h <= 0 )
++		return;
++
++	window_mode_t mode = WINDOW_MODE_WINDOWED;
++	if( ( flags & SDL_WINDOW_FULLSCREEN_DESKTOP ) == SDL_WINDOW_FULLSCREEN_DESKTOP )
++		mode = WINDOW_MODE_BORDERLESS;
++	else if( flags & SDL_WINDOW_FULLSCREEN )
++		mode = WINDOW_MODE_FULLSCREEN;
++
++	if( refState.window_mode != mode )
++	{
++		refState.window_mode = mode;
++		Cvar_DirectSetValue( &vid_fullscreen, mode );
++	}
++	windowNeedsSync = false;
++	VID_SaveWindowSize( w, h );
++}
++#endif
++
++static void SDLash_WindowActivation( qboolean active )
++{
++#if XASH_APPLE && !XASH_IOS
++	windowNeedsSync = true;
++	SDL_GetRelativeMouseState( NULL, NULL );
++#else
++	if( !active )
++		VID_RestoreScreenResolution( (window_mode_t)vid_fullscreen.value );
++	else if( vid_fullscreen.value == WINDOW_MODE_FULLSCREEN )
++		VID_SetMode();
++#endif
++}
++
+ static void SDLash_ActiveEvent( int gain )
+ {
+ #if XASH_SAILFISH
+@@ -250,8 +300,6 @@ static void SDLash_ActiveEvent( int gain )
+ 			IN_ActivateMouse( );
+ 
+ 		host.force_draw_version_time = host.realtime + FORCE_DRAW_VERSION_TIME;
+-		if( vid_fullscreen.value == WINDOW_MODE_FULLSCREEN )
+-			VID_SetMode();
+ 	}
+ 	else
+ 	{
+@@ -264,8 +312,8 @@ static void SDLash_ActiveEvent( int gain )
+ 		}
+ 
+ 		host.force_draw_version_time = host.realtime + 2.0;
+-		VID_RestoreScreenResolution( (window_mode_t)vid_fullscreen.value );
+ 	}
++	SDLash_WindowActivation( gain );
+ }
+ 
+ /*
+@@ -395,20 +443,23 @@ static void SDLash_EventHandler( SDL_Event *event )
+ 		switch( event->window.event )
+ 		{
+ 		case SDL_WINDOWEVENT_MOVED:
++#if XASH_APPLE && !XASH_IOS
++			windowNeedsSync = true;
++#else
+ 			if( vid_fullscreen.value == WINDOW_MODE_WINDOWED )
+ 				Cvar_DirectSet( &vid_maximized, "0" );
++#endif
+ 			break;
+ 		case SDL_WINDOWEVENT_MINIMIZED:
+ 			host.status = HOST_SLEEP;
+ 			Cvar_DirectSet( &vid_maximized, "0" );
+-			VID_RestoreScreenResolution( (window_mode_t)vid_fullscreen.value );
++			SDLash_WindowActivation( false );
+ 			break;
+ 		case SDL_WINDOWEVENT_RESTORED:
+ 			host.status = HOST_FRAME;
+ 			host.force_draw_version_time = host.realtime + FORCE_DRAW_VERSION_TIME;
+ 			Cvar_DirectSet( &vid_maximized, "0" );
+-			if( vid_fullscreen.value == WINDOW_MODE_FULLSCREEN )
+-				VID_SetMode();
++			SDLash_WindowActivation( true );
+ 			break;
+ 		case SDL_WINDOWEVENT_FOCUS_GAINED:
+ 			SDLash_ActiveEvent( true );
+@@ -417,10 +468,22 @@ static void SDLash_EventHandler( SDL_Event *event )
+ 			SDLash_ActiveEvent( false );
+ 			break;
+ 		case SDL_WINDOWEVENT_RESIZED:
++#if XASH_APPLE && !XASH_IOS
++		case SDL_WINDOWEVENT_SIZE_CHANGED:
++#if SDL_VERSION_ATLEAST( 2, 0, 18 )
++		case SDL_WINDOWEVENT_DISPLAY_CHANGED:
++#endif
++			windowNeedsSync = true;
++#else
+ 			VID_SaveWindowSize( event->window.data1, event->window.data2 );
++#endif
+ 			break;
+ 		case SDL_WINDOWEVENT_MAXIMIZED:
++#if XASH_APPLE && !XASH_IOS
++			windowNeedsSync = true;
++#else
+ 			Cvar_DirectSet( &vid_maximized, "1" );
++#endif
+ 			break;
+ 		default:
+ 			break;
+@@ -441,6 +504,11 @@ void Platform_RunEvents( void )
+ 	while( host.status != HOST_CRASHED && !host.shutdown_issued && SDL_PollEvent( &event ) )
+ 		SDLash_EventHandler( &event );
+ 
++#if XASH_APPLE && !XASH_IOS
++	if( !host.shutdown_issued )
++		SDLash_SyncWindow();
++#endif
++
+ #if XASH_PSVITA
+ 	PSVita_InputUpdate();
+ #endif
+diff --git a/engine/platform/sdl2/in_sdl2.c b/engine/platform/sdl2/in_sdl2.c
+index 3123eb57a2ee45ecfa9661ca3c5a56b9d38145d1..c47771d1cd044aa460b50d781962f526f29c5a2c 100644
+--- a/engine/platform/sdl2/in_sdl2.c
++++ b/engine/platform/sdl2/in_sdl2.c
+@@ -60,6 +60,12 @@ Platform_SetMousePos
+ */
+ void GAME_EXPORT Platform_SetMousePos( int x, int y )
+ {
++#if XASH_APPLE && !XASH_IOS
++	if( refState.scale_x > 0 )
++		x = (int)( x / refState.scale_x );
++	if( refState.scale_y > 0 )
++		y = (int)( y / refState.scale_y );
++#endif
+ 	SDL_WarpMouseInWindow( host.hWnd, x, y );
+ }
+ 
+@@ -73,6 +79,10 @@ void Platform_MouseMove( float *x, float *y )
+ {
+ 	int m_x, m_y;
+ 	SDL_GetRelativeMouseState( &m_x, &m_y );
++#if XASH_APPLE && !XASH_IOS
++	if( host.mouse_visible || host.status != HOST_FRAME )
++		m_x = m_y = 0;
++#endif
+ 	*x = (float)m_x;
+ 	*y = (float)m_y;
+ }
+@@ -296,7 +306,7 @@ void Platform_SetCursorType( VGUI_DefaultCursor type )
+ 		// restore the last mouse position
+ 		if( in_visible_cursor_pos.pushed )
+ 		{
+-			Platform_SetMousePos( in_visible_cursor_pos.x, in_visible_cursor_pos.y );
++			SDL_WarpMouseInWindow( host.hWnd, in_visible_cursor_pos.x, in_visible_cursor_pos.y );
+ 			in_visible_cursor_pos.pushed = false;
+ 		}
+ 	}
+@@ -306,7 +316,7 @@ void Platform_SetCursorType( VGUI_DefaultCursor type )
+ 		if( !in_visible_cursor_pos.pushed )
+ 		{
+ 			SDL_GetMouseState( &in_visible_cursor_pos.x, &in_visible_cursor_pos.y );
+-			Platform_SetMousePos( host.window_center_x, host.window_center_y );
++			SDL_WarpMouseInWindow( host.hWnd, host.window_center_x, host.window_center_y );
+ 			in_visible_cursor_pos.pushed = true;
+ 		}
+ 
+diff --git a/engine/platform/sdl2/vid_sdl2.c b/engine/platform/sdl2/vid_sdl2.c
+index f9f4bce30450d795d27e604c15b5d2ed3358b668..8632051e381e4c81667f2960a56fdc9a2758f09d 100644
+--- a/engine/platform/sdl2/vid_sdl2.c
++++ b/engine/platform/sdl2/vid_sdl2.c
+@@ -248,12 +248,14 @@ vidmode_t *R_GetVideoMode( int num )
+ 
+ static void R_InitVideoModes( void )
+ {
+-	int display_index = 0;
++	int display_index = SDL_GetWindowDisplayIndex( host.hWnd );
++	if( display_index < 0 )
++		display_index = 0;
+ 
+ 	num_vidmodes = 0;
+ 	int modes = SDL_GetNumDisplayModes( display_index );
+ 
+-	if( !modes )
++	if( modes <= 0 )
+ 		return;
+ 
+ 	vidmodes = Mem_Malloc( host.mempool, modes * sizeof( vidmode_t ) );
+@@ -383,6 +385,13 @@ static qboolean GL_DeleteContext( void )
+ 
+ static void VID_GetWindowSizeInPixels( SDL_Window *window, SDL_Renderer *renderer, int *w, int *h )
+ {
++#if XASH_APPLE && !XASH_IOS
++	if( glw_state.context )
++	{
++		SDL_GL_GetDrawableSize( window, w, h );
++		return;
++	}
++#endif
+ #if SDL_VERSION_ATLEAST( 2, 26, 0 )
+ 	SDL_GetWindowSizeInPixels( window, w, h );
+ #else
+@@ -395,10 +404,18 @@ static void VID_GetWindowSizeInPixels( SDL_Window *window, SDL_Renderer *rendere
+ 
+ void VID_SaveWindowSize( int width, int height )
+ {
+-	qboolean maximized = FBitSet( SDL_GetWindowFlags( host.hWnd ), SDL_WINDOW_MAXIMIZED );
++	const Uint32 flags = SDL_GetWindowFlags( host.hWnd );
++	qboolean maximized = FBitSet( flags, SDL_WINDOW_MAXIMIZED ) && !FBitSet( flags, SDL_WINDOW_FULLSCREEN );
+ 	int render_w = width, render_h = height;
+ 
+ 	VID_GetWindowSizeInPixels( host.hWnd, sw.renderer, &render_w, &render_h );
++#if XASH_APPLE && !XASH_IOS
++	if( width <= 0 || height <= 0 || render_w <= 0 || render_h <= 0 )
++		return;
++	if( glw_state.context && ( render_w != refState.width || render_h != refState.height ))
++		Con_Printf( "Cocoa window %dx%d points, OpenGL drawable %dx%d pixels\n",
++			width, height, render_w, render_h );
++#endif
+ #if XASH_SAILFISH
+ 	Sailfish_KeepWindowSize( &width, &height, &render_w, &render_h );
+ #endif
+@@ -464,14 +481,14 @@ static void VID_SetWindowIcon( SDL_Window *hWnd )
+ 			icon->width, icon->height, 32, 4 * icon->width,
+ 			0x000000ff, 0x0000ff00, 0x00ff0000, 0xff000000 );
+ 
+-		FS_FreeImage( icon );
+-
+ 		if( surface )
+ 		{
+ 			SDL_SetWindowIcon( hWnd, surface );
+ 			SDL_FreeSurface( surface );
++			FS_FreeImage( icon );
+ 			return;
+ 		}
++		FS_FreeImage( icon );
+ 	}
+ 
+ 	// ICO support only for Win32
+@@ -501,6 +518,7 @@ static void VID_SetWindowIcon( SDL_Window *hWnd )
+ #endif
+ }
+ 
++#if !XASH_APPLE || XASH_IOS
+ static qboolean VID_GetDisplayBounds( int display_index, SDL_Window *hWnd, SDL_Rect *rect )
+ {
+ 	if( SDL_GetDisplayUsableBounds( display_index, rect ) != 0 )
+@@ -531,6 +549,27 @@ static qboolean VID_GetDisplayBounds( int display_index, SDL_Window *hWnd, SDL_R
+ 	return true;
+ }
+ 
++#else
++static void VID_FitWindow( int display, int width, int height )
++{
++	SDL_Rect bounds;
++	int top = 0, left = 0, bottom = 0, right = 0;
++	if( SDL_GetDisplayUsableBounds( display, &bounds ) < 0 )
++	{
++		SDL_SetWindowSize( host.hWnd, width, height );
++		return;
++	}
++	SDL_GetWindowBordersSize( host.hWnd, &top, &left, &bottom, &right );
++	bounds.w -= left + right;
++	bounds.h -= top + bottom;
++	width = bound( VID_MIN_WIDTH, width, bounds.w );
++	height = bound( VID_MIN_HEIGHT, height, bounds.h );
++	SDL_SetWindowSize( host.hWnd, width, height );
++	SDL_SetWindowPosition( host.hWnd, bounds.x + left + ( bounds.w - width ) / 2,
++		bounds.y + top + ( bounds.h - height ) / 2 );
++}
++#endif
++
+ static rserr_t VID_SetScreenResolution( int width, int height, window_mode_t window_mode, window_mode_t prev_window_mode )
+ {
+ 	const int display_index = VID_GetDisplayIndex( __func__, host.hWnd );
+@@ -591,6 +630,11 @@ static rserr_t VID_SetScreenResolution( int width, int height, window_mode_t win
+ 		SDL_SetWindowResizable( host.hWnd, SDL_TRUE );
+ 		SDL_SetWindowBordered( host.hWnd, SDL_TRUE );
+ 
++#if XASH_APPLE && !XASH_IOS
++		if( SDL_GetWindowFlags( host.hWnd ) & SDL_WINDOW_MAXIMIZED )
++			SDL_RestoreWindow( host.hWnd );
++		VID_FitWindow( display_index, width, height );
++#else
+ 		if( !FBitSet( SDL_GetWindowFlags( host.hWnd ), SDL_WINDOW_MAXIMIZED ))
+ 		{
+ 			SDL_DisplayMode dm;
+@@ -620,7 +664,7 @@ static rserr_t VID_SetScreenResolution( int width, int height, window_mode_t win
+ 			if( center_window )
+ 				SDL_SetWindowPosition( host.hWnd, SDL_WINDOWPOS_CENTERED_DISPLAY( display_index ), SDL_WINDOWPOS_CENTERED_DISPLAY( display_index ));
+ 		}
+-
++#endif
+ 		break;
+ 	}
+ 
+@@ -675,7 +719,7 @@ static rserr_t VID_CreateWindow( const int input_width, const int input_height,
+ 	if( !glw_state.software )
+ 		SetBits( flags, SDL_WINDOW_OPENGL );
+ 
+-	if( vid_maximized.value )
++	if( vid_maximized.value && window_mode == WINDOW_MODE_WINDOWED )
+ 		SetBits( flags, SDL_WINDOW_MAXIMIZED );
+ 
+ 	// by default we create window in windowed mode because we don't know
+@@ -696,10 +740,21 @@ static rserr_t VID_CreateWindow( const int input_width, const int input_height,
+ 		if( err != rserr_ok )
+ 			goto cleanup;
+ 	}
++#if XASH_APPLE && !XASH_IOS
++	else if( !vid_maximized.value )
++		VID_FitWindow( VID_GetDisplayIndex( __func__, host.hWnd ), input_width, input_height );
++#endif
+ 
+ 	VID_SetWindowIcon( host.hWnd );
+-	SDL_ShowWindow( host.hWnd );
+-	SDL_RaiseWindow( host.hWnd );
++	#if XASH_APPLE
++	if( getenv("COF_TEST_ROOT") && Sys_CheckParm("-offscreen") )
++		host.status = HOST_FRAME;
++	else
++#endif
++	{
++		SDL_ShowWindow( host.hWnd );
++		SDL_RaiseWindow( host.hWnd );
++	}
+ 
+ 	if( glw_state.software )
+ 	{
+@@ -1178,7 +1233,7 @@ void VID_Info_f( void )
+ 	Con_Printf( "Window size: " S_GREEN "%dx%d" S_DEFAULT " (" S_YELLOW"real %dx%d" S_DEFAULT")\n", width, height, render_width, render_height );
+ 	Con_Printf( "Window position: " S_GREEN "%dx%d" S_DEFAULT "\n", x, y );
+ 	Con_Printf( "Window mode: %s" S_DEFAULT "\n",
+-		FBitSet( flags, SDL_WINDOW_FULLSCREEN_DESKTOP ) ? S_GREEN "fullscreen desktop" :
++		( flags & SDL_WINDOW_FULLSCREEN_DESKTOP ) == SDL_WINDOW_FULLSCREEN_DESKTOP ? S_GREEN "fullscreen desktop" :
+ 		FBitSet( flags, SDL_WINDOW_FULLSCREEN ) ? S_YELLOW "fullscreen" :
+ 		S_CYAN "windowed" );
+ 	Con_Printf( "Window bordered: %s" S_DEFAULT "\n", FBitSet( flags, SDL_WINDOW_BORDERLESS ) ? S_RED "false" : S_GREEN "true" );
+diff --git a/engine/server/sv_save.c b/engine/server/sv_save.c
+index f9994a98bab820f4884bedc624d8af2c294d50b2..e6763c10c126bdffc73f679256fa9923e982af46 100644
+--- a/engine/server/sv_save.c
++++ b/engine/server/sv_save.c
+@@ -893,6 +893,8 @@ static SAVERESTOREDATA *LoadSaveData( const char *level, qboolean quiet )
+ 	file_t		*pFile;
+ 
+ 	Q_snprintf( name, sizeof( name ), DEFAULT_SAVE_DIRECTORY "%s.HL1", level );
++	if( quiet && !FS_FileExists( name, true ))
++		return NULL;
+ 	Con_Printf( "Loading game from %s...\n", name );
+ 
+ 	if(( pFile = FS_Open( name, "rb", true )) == NULL )
+@@ -1417,7 +1419,7 @@ static void CreateEntitiesInRestoreList( SAVERESTOREDATA *pSaveData, int levelMa
+ 			pTable = &pSaveData->pTable[i];
+ 			pent = NULL;
+ 
+-			if( pTable->classname && pTable->size && ( !FBitSet( pTable->flags, FENTTABLE_REMOVED ) || !create_world ))
++			if( pTable->classname && pTable->size && !FBitSet( pTable->flags, FENTTABLE_REMOVED ))
+ 			{
+ 				if( !create_world )
+ 					active = FBitSet( pTable->flags, levelMask ) ? 1 : 0;
+diff --git a/engine/wscript b/engine/wscript
+index 883e655f132e38f25e283bb4c28b2980891b9747..a575e43f35ca265534e8ac8a30e72d0a9cf1eb87 100644
+--- a/engine/wscript
++++ b/engine/wscript
+@@ -298,7 +298,7 @@ def build(bld):
+ 		# add client files
+ 		if not bld.env.DEDICATED:
+ 			source += bld.path.ant_glob('client/**/*.c')
+-			libs += ['bzip2', 'mpg123', 'MultiEmulator', 'opus', 'opusfile', 'vorbis', 'vorbisfile']
++			libs += ['bzip2', 'mpg123', 'opus', 'opusfile', 'vorbis', 'vorbisfile']
+ 
+ 			if bld.env.SAILFISH:
+ 				source += bld.path.ant_glob('platform/sailfish/*.c')
+diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
+index 950616516225d8bfe6ee41281d98611d400ffdec..2688399d1f92bd36707774b9e1fa8c11c7305d3f 100644
+--- a/ref/gl/gl_opengl.c
++++ b/ref/gl/gl_opengl.c
+@@ -1115,8 +1115,11 @@ void GL_InitExtensions( void )
+ 	glConfig.version_string = (const char *)pglGetString( GL_VERSION );
+ 	glConfig.extensions_string = (const char *)pglGetString( GL_EXTENSIONS );
+ 
+-	pglGetIntegerv( GL_MAJOR_VERSION, &major );
+-	pglGetIntegerv( GL_MINOR_VERSION, &minor );
++	if( glConfig.version_string && glConfig.version_string[0] >= '3' && glConfig.version_string[0] <= '9' )
++	{
++		pglGetIntegerv( GL_MAJOR_VERSION, &major );
++		pglGetIntegerv( GL_MINOR_VERSION, &minor );
++	}
+ 	if( !major && glConfig.version_string )
+ 	{
+ 		const char *str = glConfig.version_string;
+diff --git a/wscript b/wscript
+index 338efc6f853c63db5cb112837799bd374f7977d2..ca3a3750d5fd2802e2ba9fba2d581ad66cfa31f6 100644
+--- a/wscript
++++ b/wscript
+@@ -139,7 +139,6 @@ def register_define(self, conf):
+ 	# on platforms supported only by Xash3D FWGS, freevgui can be linked statically into client library
+ 	Subproject('3rdparty/freevgui',     lambda x: x.env.CLIENT and x.env.DEST_OS in ['win32', 'linux', 'darwin'] and x.env.DEST_CPU == 'x86'),
+ 
+-	Subproject('3rdparty/MultiEmulator',lambda x: x.env.CLIENT),
+ 	Subproject('stub/client',           lambda x: x.env.CLIENT),
+ 	Subproject('game_launch',           lambda x: x.env.LAUNCHER and not x.env.SAILFISH),
+ 	Subproject('sailfish',              lambda x: x.env.CLIENT and x.env.SAILFISH),

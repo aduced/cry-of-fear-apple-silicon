@@ -1,0 +1,87 @@
+{
+  "sources": {
+    "engine": {
+      "url": "https://github.com/SiemON-SMX/xash3d-fwgs-COF.git",
+      "commit": "4b9ae129540b709b27d4bf5232fe58bffaf342a5",
+      "patch": "patches/engine.patch",
+      "patched_tree": "086a94b9f699d5d8353d1231f913207540c53722"
+    },
+    "client": {
+      "url": "https://github.com/SiemON-SMX/hlsdk-portable.git",
+      "commit": "80b400b437f1f619ef8acae5b665f1a0a0965ef4",
+      "patch": "patches/client.patch",
+      "patched_tree": "1208d1af7acf2f7397b8353169c06b54e1273abb",
+      "runtime_tree": "472abcd884094cd5b0fa91b552db704fb0b1f0f2"
+    },
+    "engine/3rdparty/mainui": {
+      "url": "https://github.com/SiemON-SMX/mainui_cpp",
+      "commit": "b07641ce064c1efc8e3e7982838b8904199d010f",
+      "patch": "patches/mainui.patch",
+      "patched_tree": "ec6db3553a8e3ab99a29b33d4d6eb3e0c2588425"
+    },
+    "engine/3rdparty/mainui/miniutl": {
+      "url": "https://github.com/FWGS/miniutl",
+      "commit": "048a416f4c54c501dfd728fd792bfdc9f2883f51"
+    },
+    "engine/3rdparty/library_suffix": {
+      "url": "https://github.com/FWGS/library-suffix.git",
+      "commit": "0d4aec027312308d60de0f8eb087a68ce09623d6"
+    },
+    "engine/3rdparty/opus/opus": {
+      "url": "https://github.com/xiph/opus",
+      "commit": "82ac57d9f1aaf575800cf17373348e45b7ce6c0d"
+    },
+    "engine/3rdparty/opusfile/opusfile": {
+      "url": "https://github.com/xiph/opusfile.git",
+      "commit": "3ecc22aa0a4430f61c2403d57370a089536d197a"
+    },
+    "engine/3rdparty/libogg/libogg": {
+      "url": "https://github.com/xiph/ogg.git",
+      "commit": "7cf42ea17aef7bc1b7b21af70724840a96c2e7d0"
+    },
+    "engine/3rdparty/vorbis/vorbis-src": {
+      "url": "https://github.com/xiph/vorbis.git",
+      "commit": "bb4047de4c05712bf1fd49b9584c360b8e4e0adf"
+    },
+    "engine/3rdparty/mpg123/mpg123": {
+      "url": "https://github.com/libsdl-org/mpg123",
+      "commit": "20c59b07437ea6908a5b7bcb9dc43cb2833c0dcd"
+    },
+    "engine/3rdparty/libbacktrace/libbacktrace": {
+      "url": "https://github.com/ianlancetaylor/libbacktrace",
+      "commit": "0b9b49cf4a2c9229fc052d6716e1528b2f23e91a"
+    },
+    "engine/3rdparty/mbedtls/mbedtls": {
+      "url": "https://github.com/FWGS/mbedtls-releases.git",
+      "commit": "7238fc3a891a76e186da119e0c21e310c35f83e9"
+    },
+    "engine/3rdparty/extras/xash-extras": {
+      "url": "https://github.com/SiemON-SMX/xash-extras",
+      "commit": "4546bb55f08b370a74eb226e8adc6cd2f7c47131"
+    },
+    "client/freevgui": {
+      "url": "https://github.com/SiemON-SMX/freevgui",
+      "commit": "8e34cac58493243d3a625db3300281140b79a056",
+      "patch": "patches/freevgui.patch",
+      "patched_tree": "abc563210846eb5a5d563ea0a58675b847b42657"
+    }
+  },
+  "reference": {
+    "url": "https://github.com/dolyq-sq/cry-of-fear-macos.git",
+    "commit": "ae5806cc2d46879bc4e4ba0b32566517628c753b"
+  },
+  "archives": {
+    "SDL2.dmg": {
+      "url": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.dmg",
+      "sha256": "4a7ac31640d70214e848f994be8a12849c0f97918a7e6c2e27a40036166d1a7f"
+    },
+    "ffmpeg-9.1.tar.xz": {
+      "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+      "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+    }
+  },
+  "waf_sha256": {
+    "engine/waf": "bb8e099bf7fe7709477109fc2df8b0679cc5b81dcd59287f6f40c698a96eeead",
+    "client/waf": "9b93da0a551ffcb2718e553c4840f144d4efa5f925bccbb28be66f8ecf37d89c"
+  }
+}

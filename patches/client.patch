@@ -1,0 +1,1924 @@
+diff --git a/cl_dll/blur.cpp b/cl_dll/blur.cpp
+index 6426f146279b02c5e2d94043e8f1bc9b469eddd3..f946453da33a1c2f1bbdcf387f948924f64cff9a 100644
+--- a/cl_dll/blur.cpp
++++ b/cl_dll/blur.cpp
+@@ -5,6 +5,7 @@
+ #include "const.h"
+ #include "com_model.h"
+ #include "glmanager.h"
++#include "frame_size.h"
+ 
+ extern cvar_t *cv_blurtest;
+ 
+@@ -42,22 +43,17 @@ CBlurTexture::CBlurTexture()
+ 
+ void CBlurTexture::Init( int width, int height )
+ {
+-	unsigned char *pBlankTex = new unsigned char[width * height * 3];
+-	memset( pBlankTex, 0, width * height * 3 );
+-
+ 	glGenTextures( 1, &m_uiTexture );
+ 	glBindTexture( GL_TEXTURE_RECTANGLE_NV, m_uiTexture );
+ 	glTexParameteri( GL_TEXTURE_RECTANGLE_NV, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
+ 	glTexParameteri( GL_TEXTURE_RECTANGLE_NV, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
+-	glTexImage2D( GL_TEXTURE_RECTANGLE_NV, 0, GL_RGBA8, width, height, 0, GL_RGBA8, GL_UNSIGNED_BYTE, NULL );
+-
+-	delete[] pBlankTex;
++	glTexImage2D( GL_TEXTURE_RECTANGLE_NV, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL );
+ }
+ 
+ void CBlurTexture::BindTexture( int width, int height )
+ {
+ 	glBindTexture( GL_TEXTURE_RECTANGLE_NV, m_uiTexture );
+-	glCopyTexImage2D( GL_TEXTURE_RECTANGLE_NV, 0, GL_RGBA8, 0, 0, ScreenWidth, ScreenHeight, 0 );
++	glCopyTexImage2D( GL_TEXTURE_RECTANGLE_NV, 0, GL_RGBA8, 0, 0, CoFFrameWidth(), CoFFrameHeight(), 0 );
+ }
+ 
+ void CBlurTexture::DrawQuad( int width, int height, int of )
+@@ -92,7 +88,7 @@ void CBlurTexture::DrawBlended( int width, int height )
+ 	if ( cv_blurtest->value )
+ 	{
+ 		glBegin( GL_QUADS );
+-		DrawQuad( ScreenWidth, ScreenHeight, 0 );
++		DrawQuad( width, height, 0 );
+ 		glEnd();
+ 	}
+ 
+@@ -125,8 +121,8 @@ void CBlur::DrawBlur( void )
+ 		m_Output.m_flRed = 1.0;
+ 		m_Output.m_flGreen = 1.0;
+ 		m_Output.m_flBlue = 1.0;
+-		m_Output.DrawBlended( ScreenWidth, ScreenHeight );
+-		m_Output.BindTexture( ScreenWidth, ScreenHeight );
++		m_Output.DrawBlended( CoFFrameWidth(), CoFFrameHeight() );
++		m_Output.BindTexture( CoFFrameWidth(), CoFFrameHeight() );
+ 
+ 		glDisable( GL_BLEND );
+ 	}
+diff --git a/cl_dll/credits.cpp b/cl_dll/credits.cpp
+index 8a74f0301fa1f437e5d9b5f862f71055676e9f29..b10c2460dd04b1a879db5631528c5a591c0448cd 100644
+--- a/cl_dll/credits.cpp
++++ b/cl_dll/credits.cpp
+@@ -1,3 +1,4 @@
++#include "asset_path.h"
+ // ======================================
+ // ======================================
+ 
+@@ -130,16 +131,22 @@ CCredits::CCredits() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ 	Initialize();
+ }
+ 
+-int CCredits::CountLines()
++int CCredits::LoadLines()
+ {
+-	std::ifstream file( m_szFile );
++	std::ifstream file( CoFReadPath( m_szFile ).c_str() );
+ 	std::string line;
+-	std::vector<std::string> lines;
+-
+-	while ( std::getline( file, line ) )
+-		lines.push_back( line );
+-
+-	return lines.size();
++	int count = 0;
++	while ( count < MAX_CREDIT_LINES && std::getline( file, line ) )
++	{
++		if ( !line.empty() && line.back() == '\r' )
++			line.pop_back();
++		const bool title = !line.empty() && line[0] == '#';
++		Label *label = m_pCreditLabel[++count];
++		label->setFont( title ? m_pCreditsTitleFont : m_pCreditsFont );
++		label->setText( line.c_str() + (title ? 1 : 0) );
++		label->setContentAlignment( Label::a_center );
++	}
++	return count;
+ }
+ 
+ void CCredits::Initialize()
+@@ -402,7 +409,7 @@ int MsgCredits( const char *pszName, int iSize, void *pbuf )
+ 		}
+ 	}
+ 
+-	gViewPort->m_pCredits->m_iNumLines = gViewPort->m_pCredits->CountLines();
++	gViewPort->m_pCredits->m_iNumLines = gViewPort->m_pCredits->LoadLines();
+ 	gViewPort->m_pCredits->m_bStarted = true;
+ 
+ 	int iStartY = 0;
+@@ -419,8 +426,6 @@ int MsgCredits( const char *pszName, int iSize, void *pbuf )
+ 
+ 	for ( i = 1; i <= gViewPort->m_pCredits->m_iNumLines; i++ )
+ 	{
+-		gViewPort->m_pCredits->SetLine( i, i );
+-
+ 		int iOffset = i * 32;
+ 		if ( gViewPort->m_pCredits->m_bScrollUp )
+ 			iOffset = -iOffset;
+@@ -624,42 +629,6 @@ int MsgCredits( const char *pszName, int iSize, void *pbuf )
+ 	return 1;
+ }
+ 
+-void CCredits::SetLine( int iUnused, int iLine )
+-{
+-	std::ifstream file( m_szFile );
+-	std::string line;
+-	std::string line2;
+-	line = iLine;
+-	int i = 1;
+-	char szLine[256];
+-
+-	while ( std::getline( file, line ) )
+-	{
+-		if ( i == iLine )
+-		{
+-			strcpy( szLine, line.c_str() );
+-			szLine[line.length()] = 0;
+-
+-			char *pszText = szLine;
+-
+-			if ( szLine[0] == '#' )
+-			{
+-				pszText = &szLine[1];
+-				m_pCreditLabel[i]->setFont( m_pCreditsTitleFont );
+-			}
+-			else
+-			{
+-				m_pCreditLabel[i]->setFont( m_pCreditsFont );
+-			}
+-
+-			m_pCreditLabel[i]->setText( pszText );
+-			m_pCreditLabel[i]->setContentAlignment( Label::a_center );
+-		}
+-
+-		i++;
+-	}
+-}
+-
+ void CCredits::ShowUnlock( int iUnlock, const char *pszText, int iDistance, char *pszModel, int iBody )
+ {
+ 	int i;
+@@ -1147,7 +1116,7 @@ void CCredits::solve()
+ 
+ 				m_pCreditLabel[i]->getPos( x, y );
+ 
+-				int iStep = ScreenHeight / m_iScrollSpeed / 20;
++				int iStep = ScreenHeight / (m_iScrollSpeed > 0 ? m_iScrollSpeed : 1) / 20;
+ 				if ( cl_fastcredits->value )
+ 					iStep = 20;
+ 				else if ( iStep <= 0 )
+diff --git a/cl_dll/credits.h b/cl_dll/credits.h
+index 4059181de6ea7cacbb25bf3c02cdb7c50ab5c5bb..37e63ce9f84dca6f6c03d8b8abe5b0b761cf4648 100644
+--- a/cl_dll/credits.h
++++ b/cl_dll/credits.h
+@@ -14,8 +14,7 @@ public:
+ 	~CCredits( void );
+ 	void Initialize();
+ 
+-	int CountLines();
+-	void SetLine( int iUnused, int iLine );
++	int LoadLines();
+ 	void ShowUnlock( int iUnlock, const char *pszText, int iDistance, char *pszModel, int iBody );
+ 
+ protected:
+diff --git a/cl_dll/difficulty.cpp b/cl_dll/difficulty.cpp
+index 436e321062268b99cf6063483688c39f9da98f8b..6637424f414b065f097ba8e8248a409fac518926 100644
+--- a/cl_dll/difficulty.cpp
++++ b/cl_dll/difficulty.cpp
+@@ -42,6 +42,8 @@ CDifficulty::CDifficulty() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ 	m_CommentaryButton.SetCheckboxLeft( true );
+ 	m_CommentaryButton.SetChecked( gEngfuncs.pfnGetCvarFloat( "dev_commentary" ) != 0 );
+ 	m_CommentaryButton.SetHandler( this );
++	m_CommentaryButton.SetFont( pSchemes->getFont( pSchemes->getSchemeHandle( "Default Text" )));
++
+ 	m_CommentaryButton.getSize( wide, tall );
+ 	m_CommentaryButton.setPos( ScreenWidth / 2 - wide / 2, y + 490 );
+ 
+diff --git a/cl_dll/gamemenu.cpp b/cl_dll/gamemenu.cpp
+index 8600f8d8d67ab3f2a04a97893ba5494ed71ccff0..526b085e682fcb1557168e09baa6cd90e9bcdf1b 100644
+--- a/cl_dll/gamemenu.cpp
++++ b/cl_dll/gamemenu.cpp
+@@ -221,6 +221,7 @@ CGameMenu::CGameMenu() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ 		m_pCampaignButton[i]->setVisible( false );
+ 		m_pCampaignButton[i]->setText( "N/A" );
+ 		m_pCampaignButton[i]->setContentAlignment( Label::a_center );
++		m_pCampaignButton[i]->setFont( pSchemes->getFont( pSchemes->getSchemeHandle( "Default Text" )));
+ 	}
+ 
+ 	m_pAuthorLabel = new Label( " ", 0, 0, ScreenWidth, 64 );
+@@ -233,6 +234,7 @@ CGameMenu::CGameMenu() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ 
+ 	m_pCancelButton = new ColorButton( "Cancel", 0, ScreenHeight / 2 + 262, iCancelWide, 32, false, true );
+ 	m_pCancelButton->setParent( this );
++	m_pCancelButton->setFont( pSchemes->getFont( pSchemes->getSchemeHandle( "Default Text" )));
+ 	m_pCancelButton->addActionSignal( new CGameMenuHandler_Command( this, 11 ) );
+ 	m_pCancelButton->setVisible( false );
+ 	m_pCancelButton->setContentAlignment( Label::a_center );
+diff --git a/cl_dll/gl_decals.cpp b/cl_dll/gl_decals.cpp
+index 5e703a9b12a25de408d9b328952875994514b97b..7a36123d9c617f042755b4e998aeed93907e2f41 100644
+--- a/cl_dll/gl_decals.cpp
++++ b/cl_dll/gl_decals.cpp
+@@ -306,7 +306,7 @@ int LoadDecalTexture(const char *texname)
+ 
+ void LoadDecals()
+ {
+-	if (!cv_customdecals->value)
++	if (!cv_customdecals || !cv_customdecals->value)
+ 		return;
+ 
+ 	if (!gl.IsGLAllowed())
+@@ -441,34 +441,40 @@ customdecal *AllocStaticDecal()
+ 
+ 
+ 
++static bool CanClipDecal(const glpoly_t *poly)
++{
++	return poly && poly->numverts >= 3 && poly->numverts <= 64 - 4;
++}
++
++static void QueueDecal(vec3_t point, vec3_t normal, const char *name, int persistent)
++{
++	if (cachedecals >= MAX_DECAL_MSG_CACHE)
++	{
++		ConLog("Too many decals in cache!\n");
++		return;
++	}
++	if (!name || strlen(name) >= sizeof(msgcache[cachedecals].name))
++		return;
++
++	decal_msg_cache &entry = msgcache[cachedecals++];
++	strcpy(entry.name, name);
++	entry.normal = normal;
++	entry.pos = point;
++	entry.persistent = persistent;
++}
++
+ void CreateDecal(vec3_t endpos, vec3_t pnormal, const char *name, int persistent = 0)
+ {
+-	if (!cv_customdecals->value)
++	if (!cv_customdecals || !cv_customdecals->value)
+ 		return;
+ 
+ 	LoadDecals();
+ 
+-	model_t *world = gEngfuncs.GetEntityByIndex(0)->model;
+-	if (!world)
++	cl_entity_t *entity = gEngfuncs.GetEntityByIndex(0);
++	model_t *world = entity ? entity->model : NULL;
++	if (!world || !world->surfaces)
+ 	{
+-		// CreateDecal often being called from server messages. Messages about static
+-		// decals are sent during initialization, and in some cases i cant access
+-		// world model when message received (this happens during level transitions).
+-		// So instead of creating decal now, i will add them to cache -
+-		// they will be created when drawing starts.
+-
+-		if (cachedecals >= MAX_DECAL_MSG_CACHE)
+-		{
+-			ConLog("Too many decals in cache!\n");
+-			return;
+-		}
+-
+-		strcpy(msgcache[cachedecals].name, name);
+-		msgcache[cachedecals].normal = pnormal;
+-		msgcache[cachedecals].pos = endpos;
+-		msgcache[cachedecals].persistent = persistent;
+-		cachedecals++;
+-	//	CONPRINT("decal cached\n");
++		QueueDecal(endpos, pnormal, name, persistent);
+ 		return;
+ 	}
+ 
+@@ -530,6 +536,8 @@ void CreateDecal(vec3_t endpos, vec3_t pnormal, const char *name, int persistent
+ 		// execute part of drawing process to see if polygon completely clipped
+ 
+ 		glpoly_t	*p = surfaces[i].polys;
++		if (!CanClipDecal(p))
++			continue;
+ 		float		*v = p->verts[0];
+ 
+ 		vec3_t array1[64];
+@@ -624,7 +632,8 @@ void CreateDecalTrace(vec3_t start, vec3_t end, const char *name, int persistent
+ 
+ void CreateCachedDecals()
+ {
+-	if (!gEngfuncs.GetEntityByIndex(0)->model)
++	cl_entity_t *entity = gEngfuncs.GetEntityByIndex(0);
++	if (!entity || !entity->model || !entity->model->surfaces)
+ 		return; // world model is inaccesible!
+ 	// (heh, if it will happen during rendering, the paranoia renderer will crash much earlier :)
+ 
+@@ -677,6 +686,8 @@ int DrawSingleDecal(customdecal *decal)
+ 	int ysize = decal->texinfo->ysize;
+ 
+ 	glpoly_t	*p = decal->surface->polys;
++	if (!CanClipDecal(p))
++		return FALSE;
+ 	float		*v = p->verts[0];
+ 
+ 	vec3_t array1[64];
+@@ -785,7 +796,11 @@ int MsgCustomDecal(const char *pszName, int iSize, void *pbuf)
+ 	int persistent = READ_BYTE();
+ //	CONPRINT("fgdsfgdsd %d\n", persistent);
+ 
+-	CreateDecal(pos, normal, READ_STRING(), persistent);
++	const char *name = READ_STRING();
++	if (persistent && cv_customdecals && cv_customdecals->value)
++		QueueDecal(pos, normal, name, persistent);
++	else
++		CreateDecal(pos, normal, name, persistent);
+ 	return 1;
+ }
+ 
+diff --git a/cl_dll/gl_postprocess.cpp b/cl_dll/gl_postprocess.cpp
+index 07219b0071f6bf851a0a911c5e042095ca15c0e5..0bcb3f1037f7936ee3b86c6b61fa2c7832a6bbf9 100644
+--- a/cl_dll/gl_postprocess.cpp
++++ b/cl_dll/gl_postprocess.cpp
+@@ -12,6 +12,7 @@
+ #include "com_model.h"
+ #include "studio_util.h"
+ #include "glmanager.h"
++#include "frame_size.h"
+ #include "gl_texloader.h"
+ 
+ #define DEAD_GRAYSCALE_TIME		5
+@@ -89,8 +90,8 @@ bool bReinitScreenTexture;
+ int UseRectangleTextures()
+ {
+ 	if (gl.texture_rectangle_supported &&
+-		gl.texture_rectangle_max_size >= ScreenWidth &&
+-		gl.texture_rectangle_max_size >= ScreenHeight)
++		gl.texture_rectangle_max_size >= CoFFrameWidth() &&
++		gl.texture_rectangle_max_size >= CoFFrameHeight())
+ 		return TRUE;
+ 
+ 	return FALSE;
+@@ -99,9 +100,13 @@ int UseRectangleTextures()
+ 
+ void InitScreenTexture()
+ {
+-	if (g_screen_texture)
++	static int oldW, oldH;
++	const int drawableW = CoFFrameWidth(), drawableH = CoFFrameHeight();
++	if (g_screen_texture && drawableW == oldW && drawableH == oldH)
+ 		return;
+-	
++	const GLuint targetID = g_screen_texture ? g_screen_texture : current_ext_texture_id++;
++	oldW = drawableW; oldH = drawableH;
++
+ 	if (!UseRectangleTextures())
+ 	{
+ 		// just create 256x256 texture
+@@ -109,31 +114,30 @@ void InitScreenTexture()
+ 		memset(pBlankTex, 0, 256*256*3);
+ 		int oldbinding;
+ 		gl.glGetIntegerv(GL_TEXTURE_BINDING_2D, &oldbinding);
+-		gl.glBindTexture(GL_TEXTURE_2D, current_ext_texture_id);
++		gl.glBindTexture(GL_TEXTURE_2D, targetID);
+ 		gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+ 		gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+ 		gl.glTexImage2D (GL_TEXTURE_2D, 0, 3, 256, 256, 0, GL_RGB, GL_UNSIGNED_BYTE, pBlankTex);
+ 		gl.glBindTexture(GL_TEXTURE_2D, oldbinding);
+ 		delete[] pBlankTex;
+-		g_screen_texture = current_ext_texture_id;
+-		current_ext_texture_id++;
++		g_screen_texture = targetID;
++
+ 		Log("Grayscale: created 256x256 2D texture\n");
+ 		return;
+ 	}
+ 
+-	unsigned char* pBlankTex = new unsigned char[ScreenWidth*ScreenHeight*3];
+-	memset(pBlankTex, 255, ScreenWidth*ScreenHeight*3);
++	unsigned char* pBlankTex = nullptr;
+ 
+ 	gl.glEnable(GL_TEXTURE_RECTANGLE_NV);
+-	gl.glBindTexture(GL_TEXTURE_RECTANGLE_NV, current_ext_texture_id);
++	gl.glBindTexture(GL_TEXTURE_RECTANGLE_NV, targetID);
+ 	gl.glTexParameteri(GL_TEXTURE_RECTANGLE_NV, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+ 	gl.glTexParameteri(GL_TEXTURE_RECTANGLE_NV, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+-	gl.glTexImage2D(GL_TEXTURE_RECTANGLE_NV, 0, 3, ScreenWidth, ScreenHeight, 0, GL_RGB, GL_UNSIGNED_BYTE, pBlankTex);
++	gl.glTexImage2D(GL_TEXTURE_RECTANGLE_NV, 0, 3, CoFFrameWidth(), CoFFrameHeight(), 0, GL_RGB, GL_UNSIGNED_BYTE, pBlankTex);
+ 	gl.glDisable(GL_TEXTURE_RECTANGLE_NV);
+-	Log("Grayscale: created %dx%d rectangle texture\n", ScreenWidth, ScreenHeight);
++	Log("Grayscale: created %dx%d rectangle texture\n", CoFFrameWidth(), CoFFrameHeight());
++
++	g_screen_texture = targetID;
+ 
+-	g_screen_texture = current_ext_texture_id;
+-	current_ext_texture_id++;
+ 	delete[] pBlankTex;
+ }
+ 
+@@ -251,7 +255,7 @@ void ApplyPostEffects()
+ 		// use combiners
+ 		GLfloat grayscale_weights[] = { 0.320000, 0.590000, 0.090000, 0.000000 };
+ 		gl.glCombinerParameteriNV(GL_NUM_GENERAL_COMBINERS_NV, 1);
+-		
++
+ 		// RC 1 setup: 
+ 		// spare0.rgb = dot(tex0.rgb, {0.32, 0.59, 0.09})
+ 		gl.glCombinerParameterfvNV(GL_CONSTANT_COLOR0_NV, grayscale_weights);
+@@ -329,10 +333,10 @@ void ApplyPostEffects()
+ 		gl.glEnable(GL_TEXTURE_RECTANGLE_NV);
+ 		gl.glBindTexture(GL_TEXTURE_RECTANGLE_NV, g_screen_texture);
+ 	//	gl.glCopyTexImage2D(GL_TEXTURE_RECTANGLE_NV, 0, GL_RGB, 0, 0, ScreenWidth, ScreenHeight, 0);
+-		gl.glCopyTexSubImage2D(GL_TEXTURE_RECTANGLE_NV, 0, 0, 0, 0, 0, ScreenWidth, ScreenHeight);
++		gl.glCopyTexSubImage2D(GL_TEXTURE_RECTANGLE_NV, 0, 0, 0, 0, 0, CoFFrameWidth(), CoFFrameHeight());
+ 
+ 		gl.glBegin(GL_QUADS);
+-		DrawQuad(ScreenWidth, ScreenHeight);
++		DrawQuad(CoFFrameWidth(), CoFFrameHeight());
+ 		gl.glEnd();
+ 
+ 		gl.glDisable(GL_TEXTURE_RECTANGLE_NV);
+@@ -400,13 +404,13 @@ void ApplyPostEffects()
+ 					gl.glBegin(GL_QUADS);
+ 						gl.glTexCoord2f(0,0);
+ 						gl.glVertex3f(ofsx/(float)iViewWide, ofsy2/(float)iViewTall, -1);
+-	
++
+ 						gl.glTexCoord2f(1,0);
+ 						gl.glVertex3f((ofsx+256)/(float)iViewWide, ofsy2/(float)iViewTall, -1);
+-					
++
+ 						gl.glTexCoord2f(1,1);
+ 						gl.glVertex3f((ofsx+256)/(float)iViewWide, (ofsy2-256)/(float)iViewTall, -1);
+-					
++
+ 						gl.glTexCoord2f(0,1);
+ 						gl.glVertex3f(ofsx/(float)iViewWide, (ofsy2-256)/(float)iViewTall, -1);
+ 					gl.glEnd();
+diff --git a/cl_dll/gl_rsurf.cpp b/cl_dll/gl_rsurf.cpp
+index fff6863b18d9ddee71e87a56e320d882445631d4..e6e20d3c490a6d5ed4ed76166ee78ed49ce187d7 100644
+--- a/cl_dll/gl_rsurf.cpp
++++ b/cl_dll/gl_rsurf.cpp
+@@ -1006,8 +1006,10 @@ GLboolean LoadProgramNative(GLenum target, GLenum format, GLsizei len, const cha
+ 	{
+ 		char buf[64];
+ 		ConLog("Failed to load fragment program. errorPos %d, isNative %d\n", errorPos, isNative);
+-		memcpy(buf, &string[errorPos], 63);
+-		buf[64] = 0;
++		size_t n = errorPos >= 0 && errorPos < len ? (size_t)(len - errorPos) : 0;
++		if (n >= sizeof buf) n = sizeof buf - 1;
++		if (n) memcpy(buf, string + errorPos, n);
++		buf[n] = 0;
+ 		ConLog("------------\n%s\n------------\n", buf);
+ 		return GL_FALSE;
+ 	}
+diff --git a/cl_dll/gl_sky.cpp b/cl_dll/gl_sky.cpp
+index 900eb2b77e6d60019e7392699745a0a89fa693cb..0423ac20b272fb3d48d8d9383e6306eda036f7d5 100644
+--- a/cl_dll/gl_sky.cpp
++++ b/cl_dll/gl_sky.cpp
+@@ -196,11 +196,10 @@ void CheckSky()
+ 	}
+ 
+ 	const char *skyname = CVAR_GET_STRING("sv_skyname");
+-	if (!skyname)
++	if (!skyname || !skyname[0] || strlen(skyname) >= sizeof(current_skyname))
+ 	{
+-		ConLog("Sky error: cant get sv_skyname value\n");
+-		ConLog("Use gl_customsky 1 to reenable sky\n");
+-		gEngfuncs.Cvar_SetValue( "gl_customsky", 0 );
++		skyloaded = 0;
++		current_skyname[0] = 0;
+ 		return;
+ 	}
+ 
+@@ -218,9 +217,8 @@ void CheckSky()
+ 		int ret = CreateTexture(path, MIPS_NO, sky_base_texturenum + i);
+ 		if (!ret)
+ 		{
+-			ConLog("Sky error: cant load sky face %s\n", path);
+-			ConLog("Use gl_customsky 1 to reenable sky\n");
+-			gEngfuncs.Cvar_SetValue( "gl_customsky", 0 );
++			ConLog("No custom sky face %s for this map\n", path);
++			strcpy(current_skyname, skyname);
+ 			return;
+ 		}
+ 		gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP );
+diff --git a/cl_dll/glmanager.cpp b/cl_dll/glmanager.cpp
+index 5e047572a19bc9f7c1d22b14f89f9c6e1c68040e..776e760e1340bf5c3e4d287383d871bcd4440d29 100644
+--- a/cl_dll/glmanager.cpp
++++ b/cl_dll/glmanager.cpp
+@@ -152,7 +152,7 @@ void GLManager::VidInit()
+ 	if (gEngfuncs.CheckParm ("-noglfx", NULL))
+ 	{
+ 		Log("GL manager: disabled by user\n");
+-		gEngfuncs.Con_Printf("VidInit: skipping loading of opengl32.dll - disabled by user\n");
++		gEngfuncs.Con_Printf("VidInit: OpenGL effects disabled by user\n");
+ 		return;
+ 	}
+ 	
+@@ -216,16 +216,16 @@ void GLManager::VidInit()
+ #endif
+ 	if (!hOpengl32dll)
+ 	{
+-		Log("GL manager: Cannot load opengl32.dll\n");
+-		gEngfuncs.Con_Printf("VidInit ERROR: Cannot load opengl32.dll!\n");
++		Log("GL manager: Cannot initialize OpenGL\n");
++		gEngfuncs.Con_Printf("VidInit ERROR: Cannot initialize OpenGL!\n");
+ 		glstate = GMSTATE_INITFAILED;
+ 		return;
+ 	}
+ 
+ 	if (!LoadFunctions())
+ 	{
+-		Log("GL manager: Error loading opengl32.dll functions\n");
+-		gEngfuncs.Con_Printf("VidInit: Error loading opengl32.dll functions!\n");
++		Log("GL manager: Error resolving OpenGL functions\n");
++		gEngfuncs.Con_Printf("VidInit: Error resolving OpenGL functions!\n");
+ 		GL_FreeLibrary( hOpengl32dll );
+ 		hOpengl32dll = 0;
+ 		glstate = GMSTATE_INITFAILED;
+@@ -235,7 +235,7 @@ void GLManager::VidInit()
+ 	if( g_pXashRenderAPI && gEngfuncs.pfnGetCvarPointer( "gl_paranoia_hacks" ))
+ 		gEngfuncs.Cvar_SetValue( "gl_paranoia_hacks", 1 );
+ 
+-	gEngfuncs.Con_Printf("VidInit: opengl32.dll loaded successfully\n");
++	gEngfuncs.Con_Printf("VidInit: OpenGL functions resolved successfully\n");
+ 	Log("GL manager: loaded library\n");
+ 
+ 	const GLubyte *str = glGetString(GL_RENDERER);
+diff --git a/cl_dll/grass.cpp b/cl_dll/grass.cpp
+index 5704f37dca1708d118c4eb87d5c843b15061e23d..2b5736a6ec1688c656adbba25ed56aa634ea0344 100644
+--- a/cl_dll/grass.cpp
++++ b/cl_dll/grass.cpp
+@@ -23,7 +23,7 @@
+ 
+ extern engine_studio_api_t IEngineStudio;
+ 
+-#define MAX_GRASS_SPRITES	1000
++#define MAX_GRASS_SPRITES	1050
+ #define MAX_GRASS_MODELS	100
+ #define MAX_GRASS_TYPES		32
+ #define MAX_TYPE_TEXTURES	8
+@@ -520,4 +520,4 @@ void GrassCreateEntities()
+ 			} // models
+ 		}
+ 	} // grass types
+-}
+\ No newline at end of file
++}
+diff --git a/cl_dll/hud.cpp b/cl_dll/hud.cpp
+index e32f12ea1dec229f524a488f7777eda2ca776bc5..d00fcb1e0a929bbfe67311548959086f85a3b107 100644
+--- a/cl_dll/hud.cpp
++++ b/cl_dll/hud.cpp
+@@ -1,3 +1,4 @@
++#include "asset_path.h"
+ /***
+ *
+ *	Copyright (c) 1996-2002, Valve LLC. All rights reserved.
+@@ -974,8 +975,7 @@ void CHud :: Init( void )
+ 
+ 	ServersInit();
+ 
+-	if ( !gEngfuncs.CheckParm( "-nomusic", NULL ) )
+-		IrrKlangCreate();
++	IrrKlangCreate();
+ 
+ 	MsgFunc_ResetHUD(0, 0, NULL );
+ 	Log("END Initializing variables\n");
+@@ -1496,7 +1496,7 @@ char *CHud::GetKeyForCommand( char *pszCommand )
+ 	strcpy( szConfig, gEngfuncs.pfnGetGameDirectory() );
+ 	strcat( szConfig, "/config.cfg" );
+ 
+-	std::ifstream file( szConfig );
++	std::ifstream file( CoFReadPath( szConfig ).c_str() );
+ 	std::string line;
+ 	std::vector<std::string> tokens;
+ 
+diff --git a/cl_dll/hud_msg.cpp b/cl_dll/hud_msg.cpp
+index 44b2b419c7df59d2d81c4521a8cb3cc0165fc923..e0c04840fee428cfcbf3df5a03f84d1266f045c6 100644
+--- a/cl_dll/hud_msg.cpp
++++ b/cl_dll/hud_msg.cpp
+@@ -678,7 +678,8 @@ int CHud :: MsgFunc_PlayMP3( const char *pszName, int iSize, void *pbuf ) //AJH
+ 	int iLoop = READ_BYTE();
+ 	int iPlay = READ_BYTE();
+ 	float flFadeTime = READ_COORD();
+-	strncpy( szFile, READ_STRING(), 256 );
++	strncpy( szFile, READ_STRING(), sizeof( szFile ) - 1 );
++	szFile[sizeof( szFile ) - 1] = '\0';
+ 
+ 	if ( gEngfuncs.pfnGetCvarFloat( "cl_downwiththesickness" ) == 1 )
+ 		strncpy( szFile, "downwiththesickness.mp3", 256 );
+@@ -686,16 +687,13 @@ int CHud :: MsgFunc_PlayMP3( const char *pszName, int iSize, void *pbuf ) //AJH
+ 	// turn on or off?
+ 	if ( iPlay )
+ 	{
+-		if ( flFadeTime != 0 )
+-			IrrKlangSetFade( -1, -1, gEngfuncs.GetClientTime(), flFadeTime );
+-
+ 		if ( iLoop )
+ 			IrrKlangSetLoop( true );
+ 		else
+ 			IrrKlangSetLoop( false );
+ 
+ 		IrrKlangSetStopping( false );
+-		IrrKlangPlayMP3( szFile );
++		IrrKlangPlayMP3( szFile, flFadeTime );
+ 	}
+ 	else
+ 	{
+diff --git a/cl_dll/hudcontrol.cpp b/cl_dll/hudcontrol.cpp
+index 322d2445f53cf4b8ef8230d8a444628941b6be1c..6b0ec3e8c29809f866b71f60d47b5d7bd39a5e6a 100644
+--- a/cl_dll/hudcontrol.cpp
++++ b/cl_dll/hudcontrol.cpp
+@@ -1791,13 +1791,7 @@ void CHUDControl::paint()
+ 
+ 		drawSetTextFont( m_pCreditsFont );
+ 		drawSetTextColor( 255, 255, 255, a );
+-		m_pCreditsFont->getTextSize( "Ported By SiemON", w, h );
+-		x = ScreenWidth / 2 - w / 2;
+-		y = ScreenHeight / 2 - h / 2;
+-		if ( m_szChapter[0] )
+-			y += 64;
+-		drawSetTextPos( x, y );
+-		drawPrintText( "Ported By SiemON", 16 );
++		(void)w; (void)h;
+ 	}
+ 
+ 	RenderMessages();
+diff --git a/cl_dll/input.cpp b/cl_dll/input.cpp
+index 58f0f6dd2213a73e8fd5a89a3424541ef388dac8..3c5fccce80d18bdf5b9153b40fdc1d074bb132be 100644
+--- a/cl_dll/input.cpp
++++ b/cl_dll/input.cpp
+@@ -1636,7 +1636,8 @@ void InitInput (void)
+ 	if ( !gEngfuncs.CheckParm( "-no3dmenu", NULL ) )
+ 	{
+ 		iMenuMode = 1;
+-		gEngfuncs.pfnClientCmd( "map c_game_menu1" );
++		if ( !getenv( "COF_NATIVE_BUNDLE" ) )
++			gEngfuncs.pfnClientCmd( "map c_game_menu1" );
+ 	}
+ }
+ 
+diff --git a/cl_dll/irrklang.cpp b/cl_dll/irrklang.cpp
+index 22217535f4fcfd56718eb13050ba29a798794cb8..64fa27379b15a494b7f5d52588cf8c6278321011 100644
+--- a/cl_dll/irrklang.cpp
++++ b/cl_dll/irrklang.cpp
+@@ -253,12 +253,9 @@ void ISoundEngine::drop( void )
+ // restarts looping sounds that have no cue chunk
+ void SoundFrame( void )
+ {
+-	cl_entity_t *player = gEngfuncs.GetLocalPlayer();
++	cl_entity_t *player = NULL;
+ 	float now = gEngfuncs.GetClientTime();
+ 
+-	if( !player )
+-		return;
+-
+ 	for( int i = 0; i < SFX_POOL; i++ )
+ 	{
+ 		ISound *sound = &g_SFXPool[i];
+@@ -272,6 +269,11 @@ void SoundFrame( void )
+ 		if( now < sound->m_flNextLoop )
+ 			continue;
+ 
++		if( !player )
++			player = gEngfuncs.GetLocalPlayer();
++		if( !player )
++			return;
++
+ 		gEngfuncs.pEventAPI->EV_StopSound( player->index, CHAN_STATIC, sound->m_szSample );
+ 		gEngfuncs.pEventAPI->EV_PlaySound( player->index, player->origin, CHAN_STATIC, sound->m_szSample, VOL_NORM, ATTN_NONE, 0, PITCH_NORM );
+ 		sound->m_flNextLoop = now + sound->m_flLoopLength;
+diff --git a/cl_dll/mp3.cpp b/cl_dll/mp3.cpp
+index 05940b3933efc1897fd50d8d3d2676303b9cebbe..071920bd98788ccdc495b16922044af6fecbc188 100644
+--- a/cl_dll/mp3.cpp
++++ b/cl_dll/mp3.cpp
+@@ -27,14 +27,25 @@ void CMP3::Disabled( void )
+ 	return;
+ }
+ 
++static float ClampGain( float value )
++{
++	return value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value;
++}
++
++float CMP3::MusicGain( float now ) const
++{
++	if ( m_flFadeoutDuration > 0.0f )
++		return m_flFadeoutGain * ClampGain( 1.0f - ( now - m_flFadeoutStart ) / m_flFadeoutDuration );
++	if ( m_flFadeinDuration > 0.0f )
++		return ClampGain( ( now - m_flFadeinStart ) / m_flFadeinDuration );
++	return 1.0f;
++}
++
+ void CMP3::Frame( void )
+ {
+ 	if ( !g_pSoundEngine || !m_bInitialized )
+ 		return;
+ 
+-	if ( !m_pLocalPlayer )
+-		m_pLocalPlayer = gEngfuncs.GetLocalPlayer();
+-
+ 	if ( g_pSFX )
+ 	{
+ 		float flVolume = CVAR_GET_FLOAT( "volume" );
+@@ -45,52 +56,19 @@ void CMP3::Frame( void )
+ 		g_pSFX->setVolume( flVolume );
+ 	}
+ 
+-	if ( g_pMusic )
++	if ( g_pMusic && m_iIsPlaying )
+ 	{
+-		float flVolume = CVAR_GET_FLOAT( "MP3Volume" );
+-		if ( flVolume > 1 )
+-			flVolume = 1;
+-		if ( flVolume < 0 )
+-			flVolume = 0;
+-		g_pMusic->setVolume( flVolume );
+-	}
+-
+-	if ( g_pMusic && m_flFadeoutStart + m_flFadeoutDuration > gEngfuncs.GetClientTime() )
+-	{
+-		float delta = ( gEngfuncs.GetClientTime() - m_flFadeoutStart ) / m_flFadeoutDuration;
+-		if ( delta >= 0.95 )
++		const float now = gEngfuncs.GetClientTime();
++		if ( m_flFadeoutDuration > 0.0f && now - m_flFadeoutStart >= m_flFadeoutDuration )
+ 		{
+-			// fadeout finished, turn off
+-			g_pMusic->stop();
++			StopMP3( 0 );
+ 			return;
+ 		}
++		if ( m_flFadeinDuration > 0.0f && now - m_flFadeinStart >= m_flFadeinDuration )
++			m_flFadeinDuration = 0.0f;
+ 
+-		int vol = ( CVAR_GET_FLOAT( "MP3Volume" ) * 255 ) - (int)( delta * 255 );
+-		if ( vol < 0 )
+-			vol = 0;
+-		if ( vol > 255 )
+-			vol = 255;
+-
+-		float flVolume = vol / 255.0f;
+-		if ( flVolume < 0 )
+-			flVolume = 0;
+-		if ( flVolume > 1 )
+-			flVolume = 1;
+-
+-		if ( flVolume > 0.05 )
+-			g_pMusic->setVolume( flVolume );
+-		else
+-			g_pMusic->stop();
+-	}
+-
+-	if ( m_bHold && g_pMusic )
+-	{
+-		float flVolume = m_iVolume / 255.0f;
+-		if ( flVolume < 0 )
+-			flVolume = 0;
+-		if ( flVolume > 1 )
+-			flVolume = 1;
+-		g_pMusic->setVolume( flVolume );
++		const float volume = m_bHold ? m_iVolume / 255.0f : CVAR_GET_FLOAT( "MP3Volume" );
++		g_pMusic->setVolume( ClampGain( volume ) * MusicGain( now ) );
+ 	}
+ }
+ 
+@@ -101,7 +79,6 @@ int CMP3::Initialize( void )
+ 	if ( g_pSoundEngine )
+ 	{
+ 		m_pszPending = NULL;
+-		m_pLocalPlayer = NULL;
+ 		m_iUnknown2C = 0;
+ 		m_iUnknown30 = 0;
+ 		m_bUnknown34 = false;
+@@ -113,6 +90,7 @@ int CMP3::Initialize( void )
+ 		m_bHold = false;
+ 		m_flFadeoutStart = 0;
+ 		m_flFadeoutDuration = 0;
++		m_flFadeoutGain = 1.0f;
+ 		m_flFadeinStart = 0;
+ 		m_flFadeinDuration = 0;
+ 		m_bLoop = false;
+@@ -130,8 +108,8 @@ void IrrKlangCreate( void )
+ 	g_pMP3 = new CMP3;
+ 	if ( g_pMP3 )
+ 	{
+-		g_pMP3->m_bInitialized = false;
+ 		g_pSoundEngine = createIrrKlangDevice();
++		g_pMP3->Initialize();
+ 	}
+ }
+ 
+@@ -139,6 +117,9 @@ void IrrKlangDestroy( void )
+ {
+ 	if ( g_pSoundEngine )
+ 		g_pSoundEngine->drop();
++	g_pSoundEngine = NULL;
++	g_pMusic = NULL;
++	g_pSFX = NULL;
+ 
+ 	if ( g_pMP3 )
+ 	{
+@@ -171,9 +152,14 @@ bool IrrKlangIsPaused( void )
+ }
+ 
+ void IrrKlangPlayMP3( const char *pszFile )
++{
++	IrrKlangPlayMP3( pszFile, 0.0f );
++}
++
++void IrrKlangPlayMP3( const char *pszFile, float fade )
+ {
+ 	if ( g_pMP3 )
+-		g_pMP3->PlayMP3( pszFile );
++		g_pMP3->PlayMP3( pszFile, fade );
+ }
+ 
+ void IrrKlangPlaySFX( const char *pszFile, int iType, bool bFlag, vec3_t vecOrigin )
+@@ -231,46 +217,46 @@ void __stdcall OutputAverage( const unsigned char *pData, unsigned int iSize )
+ 	gEngfuncs.pfnCenterPrint( UTIL_VarArgs( "%.3f\n", (float)iTotal / (float)iSize ) );
+ }
+ 
+-int CMP3::PlayMP3( const char *pszSong )
++int CMP3::PlayMP3( const char *pszSong, float fade )
+ {
+ 	if ( !m_bInitialized || !g_pSoundEngine || gEngfuncs.CheckParm( "-nomusic", NULL ) )
+ 		return 0;
+ 
+-	if ( pszSong )
+-	{
+-		if ( !strcmp( pszSong, "ap3hall1end.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "aparthall2end.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "aparthall2end2.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "aphall1end.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "basement1end.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "cityend.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "coopend.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "doctorend.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "docvic.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "hit1.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "hit2.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "hit3.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "nightmareend.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "sawend.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "sewerhit.mp3" ) )
+-			m_bLoop = false;
+-		if ( !strcmp( pszSong, "trainhit.mp3" ) )
+-			m_bLoop = false;
+-	}
++	if ( !pszSong || !*pszSong || strlen( pszSong ) >= sizeof( m_szMP3File ) )
++		return 0;
++
++	if ( !strcmp( pszSong, "ap3hall1end.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "aparthall2end.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "aparthall2end2.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "aphall1end.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "basement1end.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "cityend.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "coopend.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "doctorend.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "docvic.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "hit1.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "hit2.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "hit3.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "nightmareend.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "sawend.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "sewerhit.mp3" ) )
++		m_bLoop = false;
++	if ( !strcmp( pszSong, "trainhit.mp3" ) )
++		m_bLoop = false;
+ 
+ 	if ( m_bHold )
+ 	{
+@@ -285,48 +271,28 @@ int CMP3::PlayMP3( const char *pszSong )
+ 	if ( !strcmp( pszSong, m_szMP3File ) )
+ 		return 0;
+ 
+-	m_flFadeoutStart = 0;
+-	m_flFadeoutDuration = 0;
+-	m_flFadeinStart = 0;
+-	m_flFadeinDuration = 0;
+-
+ 	char song[256];
++	const int length = snprintf( song, sizeof( song ), "%s/mp3/%s", gEngfuncs.pfnGetGameDirectory(), pszSong );
++	if ( length < 0 || (size_t)length >= sizeof( song ) )
++		return 0;
+ 
+-	sprintf( song, "%s/mp3/%s", gEngfuncs.pfnGetGameDirectory(), pszSong );
+-
+-	if ( m_bLoop )
+-	{
+-		if ( g_pMusic )
+-			g_pMusic->stop();
+-		g_pMusic = g_pSoundEngine->play2D( song, true, true, true );
+-		if ( g_pMusic )
+-		{
+-			float flVolume = CVAR_GET_FLOAT( "MP3Volume" );
+-			if ( flVolume > 1 )
+-				flVolume = 1;
+-			if ( flVolume < 0 )
+-				flVolume = 0;
+-			g_pMusic->setVolume( flVolume );
+-			g_pMusic->setIsPaused( false );
+-		}
+-	}
+-	else
++	if ( g_pMusic )
++		g_pMusic->stop();
++	g_pMusic = g_pSoundEngine->play2D( song, m_bLoop, true, true );
++	if ( !g_pMusic )
+ 	{
+-		if ( g_pMusic )
+-			g_pMusic->stop();
+-		g_pMusic = g_pSoundEngine->play2D( song, false, true, true );
+-		if ( g_pMusic )
+-		{
+-			float flVolume = CVAR_GET_FLOAT( "MP3Volume" );
+-			if ( flVolume > 1 )
+-				flVolume = 1;
+-			if ( flVolume < 0 )
+-				flVolume = 0;
+-			g_pMusic->setVolume( flVolume );
+-			g_pMusic->setIsPaused( false );
+-		}
++		m_iIsPlaying = 0;
++		m_szMP3File[0] = 0;
++		return 0;
+ 	}
+ 
++	m_bStopping = false;
++	m_flFadeoutDuration = 0;
++	m_flFadeinStart = gEngfuncs.GetClientTime();
++	m_flFadeinDuration = fade > 0 ? fade : 0;
++	g_pMusic->setIsPaused( false );
++	g_pMusic->setVolume( ClampGain( CVAR_GET_FLOAT( "MP3Volume" ) ) * MusicGain( m_flFadeinStart ) );
++
+ 	m_iIsPlaying = 1;
+ 	strcpy( m_szMP3File, pszSong );
+ 	return 1;
+@@ -466,18 +432,22 @@ int CMP3::StopMP3( float fade )
+ 
+ 	m_szMP3File[0] = 0;
+ 
+-	if ( fade == 0 )
++	if ( fade <= 0 || !g_pMusic || !m_iIsPlaying )
+ 	{
+ 		if ( g_pMusic )
+ 			g_pMusic->stop();
+ 		m_iIsPlaying = 0;
+ 		m_flFadeoutStart = 0;
+ 		m_flFadeoutDuration = 0;
++		m_flFadeinDuration = 0;
+ 		m_bStopping = false;
+ 		return 1;
+ 	}
+ 
+-	m_flFadeoutStart = gEngfuncs.GetClientTime();
++	const float now = gEngfuncs.GetClientTime();
++	m_flFadeoutGain = MusicGain( now );
++	m_flFadeinDuration = 0;
++	m_flFadeoutStart = now;
+ 	m_flFadeoutDuration = fade;
+ 	return 1;
+ }
+diff --git a/cl_dll/mp3.h b/cl_dll/mp3.h
+index 6776b5707d8d48d662d4078d3d61fe4f52c0c0ff..aa933ce70cc7ef7acc8f140ad313852b296d5dd0 100644
+--- a/cl_dll/mp3.h
++++ b/cl_dll/mp3.h
+@@ -11,7 +11,8 @@ public:
+ 	void	Disabled( void );
+ 	void	Frame( void );
+ 	int		Initialize( void );
+-	int		PlayMP3( const char *pszSong );
++	int		PlayMP3( const char *pszSong, float fade );
++	float	MusicGain( float now ) const;
+ 	int		PlayMP3Path( const char *pszPath );
+ 	void	PlaySFX( const char *pszSample, int iType, bool bFlag, Vector vecOrigin );
+ 	int		SetPaused( bool bPaused );
+@@ -19,7 +20,6 @@ public:
+ 	int		StopMP3( float fade );
+ 
+ 	bool	m_bInitialized;
+-	cl_entity_t	*m_pLocalPlayer;
+ 	Vector	m_vecUnknown08;
+ 	Vector	m_vecUnknown14;
+ 	Vector	m_vecUnknown20;
+@@ -40,6 +40,7 @@ public:
+ 	// buz: for fadeout:
+ 	float	m_flFadeoutStart;
+ 	float	m_flFadeoutDuration;
++	float	m_flFadeoutGain;
+ 	float	m_flFadeinStart;
+ 	float	m_flFadeinDuration;
+ 
+@@ -53,6 +54,7 @@ void IrrKlangFrame( void );
+ void IrrKlangInitialize( void );
+ bool IrrKlangIsPaused( void );
+ void IrrKlangPlayMP3( const char *pszFile );
++void IrrKlangPlayMP3( const char *pszFile, float fade );
+ void IrrKlangPlaySFX( const char *pszFile, int iType, bool bFlag, vec3_t vecOrigin );
+ void IrrKlangSetFade( float flParm1, float flParm2, float flParm3, float flParm4 );
+ void IrrKlangSetLoop( bool bLoop );
+diff --git a/cl_dll/notedocument.cpp b/cl_dll/notedocument.cpp
+index f50df0caa8e9d2532bd6e6d5beef2cbd48b14dc3..57bc0a6bc852c3ffeac900a76a0ce7bea2114197 100644
+--- a/cl_dll/notedocument.cpp
++++ b/cl_dll/notedocument.cpp
+@@ -1,3 +1,4 @@
++#include "asset_path.h"
+ // ======================================
+ // ======================================
+ 
+@@ -133,7 +134,7 @@ int CNoteDocument::CountLines()
+ 		break;
+ 	}
+ 
+-	std::ifstream file( szPath );
++	std::ifstream file( CoFReadPath( szPath ).c_str() );
+ 	std::string line;
+ 	std::vector<std::string> lines;
+ 
+@@ -374,7 +375,7 @@ void CNoteDocument::NextLine()
+ 		break;
+ 	}
+ 
+-	std::ifstream file( szPath );
++	std::ifstream file( CoFReadPath( szPath ).c_str() );
+ 	std::string line;
+ 	std::string strUnused;
+ 
+@@ -471,7 +472,7 @@ void CNoteDocument::PrevLine()
+ 		break;
+ 	}
+ 
+-	std::ifstream file( szPath );
++	std::ifstream file( CoFReadPath( szPath ).c_str() );
+ 	std::string line;
+ 	std::string strUnused;
+ 
+@@ -635,7 +636,7 @@ void CNoteDocument::SetText()
+ 		break;
+ 	}
+ 
+-	std::ifstream file( szPath );
++	std::ifstream file( CoFReadPath( szPath ).c_str() );
+ 	std::string line;
+ 	std::string strUnused;
+ 
+diff --git a/cl_dll/saveload.cpp b/cl_dll/saveload.cpp
+index 4db705f985970e593afafe3c740d478853b328d7..0302715866574f8a8b16b60f62eb69542af430f6 100644
+--- a/cl_dll/saveload.cpp
++++ b/cl_dll/saveload.cpp
+@@ -21,7 +21,6 @@
+ extern int iMenuMode;
+ 
+ void IrrKlangStop( float flFadeTime );
+-void GetCurrentPath( char *path );
+ 
+ CSaveLoad::CSaveLoad() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ {
+@@ -74,6 +73,23 @@ CSaveLoad::CSaveLoad() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ 	m_pSlot5Label->setBgColor( 0, 0, 0, 1 );
+ 	m_pSlot5Label->setFgColor( 255, 255, 255, 1 );
+ 
++	if( gViewPort )
++	{
++		CSchemeManager *pSchemes = gViewPort->GetSchemeManager();
++		if( pSchemes )
++		{
++			Font *pFont = pSchemes->getFont( pSchemes->getSchemeHandle( "Default Text" ) );
++			if( pFont )
++			{
++				m_pSlot1Label->setFont( pFont );
++				m_pSlot2Label->setFont( pFont );
++				m_pSlot3Label->setFont( pFont );
++				m_pSlot4Label->setFont( pFont );
++				m_pSlot5Label->setFont( pFont );
++			}
++		}
++	}
++
+ 	m_pSlot1Button = new ColorButton( "", 93, 154, 455, 29, false, false );
+ 	m_pSlot1Button->setParent( m_pBackground );
+ 	m_pSlot1Button->addActionSignal( new CSaveLoadHandler_Command( this, 2 ) );
+@@ -194,7 +210,7 @@ void CSaveLoad::ActionSignal( int cmd )
+ 		{
+ 			if ( m_iMode )
+ 			{
+-				byte *pFile = gEngfuncs.COM_LoadFile( "SAVE/saveinfo1.cof", 5, NULL );
++				byte *pFile = gEngfuncs.COM_LoadFile( "save/saveinfo1.cof", 5, NULL );
+ 
+ 				if ( pFile )
+ 				{
+@@ -230,7 +246,7 @@ void CSaveLoad::ActionSignal( int cmd )
+ 		{
+ 			if ( m_iMode )
+ 			{
+-				byte *pFile = gEngfuncs.COM_LoadFile( "SAVE/saveinfo2.cof", 5, NULL );
++				byte *pFile = gEngfuncs.COM_LoadFile( "save/saveinfo2.cof", 5, NULL );
+ 
+ 				if ( pFile )
+ 				{
+@@ -266,7 +282,7 @@ void CSaveLoad::ActionSignal( int cmd )
+ 		{
+ 			if ( m_iMode )
+ 			{
+-				byte *pFile = gEngfuncs.COM_LoadFile( "SAVE/saveinfo3.cof", 5, NULL );
++				byte *pFile = gEngfuncs.COM_LoadFile( "save/saveinfo3.cof", 5, NULL );
+ 
+ 				if ( pFile )
+ 				{
+@@ -302,7 +318,7 @@ void CSaveLoad::ActionSignal( int cmd )
+ 		{
+ 			if ( m_iMode )
+ 			{
+-				byte *pFile = gEngfuncs.COM_LoadFile( "SAVE/saveinfo4.cof", 5, NULL );
++				byte *pFile = gEngfuncs.COM_LoadFile( "save/saveinfo4.cof", 5, NULL );
+ 
+ 				if ( pFile )
+ 				{
+@@ -338,7 +354,7 @@ void CSaveLoad::ActionSignal( int cmd )
+ 		{
+ 			if ( m_iMode )
+ 			{
+-				byte *pFile = gEngfuncs.COM_LoadFile( "SAVE/saveinfo5.cof", 5, NULL );
++				byte *pFile = gEngfuncs.COM_LoadFile( "save/saveinfo5.cof", 5, NULL );
+ 
+ 				if ( pFile )
+ 				{
+@@ -398,7 +414,7 @@ int MsgSaveLoad( const char *pszName, int iSize, void *pbuf )
+ 		gViewPort->m_pSaveLoad->m_iMode = READ_BYTE();
+ 
+ 		if ( !gViewPort->m_pSaveLoad->m_iMode )
+-			strcpy( gViewPort->m_pSaveLoad->m_szSaveName, READ_STRING() );
++			snprintf( gViewPort->m_pSaveLoad->m_szSaveName, sizeof( gViewPort->m_pSaveLoad->m_szSaveName ), "%s", READ_STRING() );
+ 
+ 		gViewPort->m_pSaveLoad->ReadAllSlots();
+ 		gViewPort->m_pSaveLoad->setVisible( true );
+@@ -438,18 +454,13 @@ void CSaveLoad::ReadSlot( int slot )
+ {
+ 	char szPath[256];
+ 
+-	strcpy( szPath, gEngfuncs.pfnGetGameDirectory() );
+-	strcat( szPath, "/SAVE/" );
+-	sprintf( szPath, "%ssaveinfo%i.cof", szPath, slot );
++	snprintf( szPath, sizeof szPath, "%s/save/saveinfo%i.cof", gEngfuncs.pfnGetGameDirectory(), slot );
+ 
+ 	std::ifstream file( szPath );
+ 	std::string line;
+-	std::vector<std::string> lines;
+-
+-	if ( file )
++	if ( std::getline( file, line ) )
+ 	{
+-		while ( std::getline( file, line ) )
+-			lines.push_back( line );
++		if ( !line.empty() && line.back() == '\r' ) line.pop_back();
+ 
+ 		switch ( slot )
+ 		{
+@@ -484,29 +495,16 @@ void SaveLoadInit()
+ 
+ void CSaveLoad::WriteSaveInfo( const char *pszFile )
+ {
+-	char szDir[MAX_PATH];
+-	char szPath[256];
+ 	char szTime[256];
++	const std::string dir = std::string( gEngfuncs.pfnGetGameDirectory() ) + "/save";
+ 
+-	GetCurrentPath( szDir );
+-	strcat( szDir, "/" );
+-	strcat( szDir, gEngfuncs.pfnGetGameDirectory() );
+-	strcat( szDir, "/SAVE/" );
+-
+-	if ( !PathExists( szDir ) )
++	if ( !PathExists( dir.c_str() ) && !CreateDirectory( dir.c_str(), NULL ) )
+ 	{
+-		gEngfuncs.Con_Printf( "Creating save directory %s\n", szDir );
+-
+-		if ( CreateDirectory( szDir, NULL ) )
+-			gEngfuncs.Con_Printf( "Made save directory\n" );
++		gEngfuncs.Con_Printf( "Cannot create save directory %s\n", dir.c_str() );
++		return;
+ 	}
+ 
+-	strcpy( szPath, gEngfuncs.pfnGetGameDirectory() );
+-	strcat( szPath, "/SAVE/" );
+-	strcat( szPath, pszFile );
+-
+-	std::ofstream file;
+-	file.open( szPath );
++	std::ofstream file( (dir + "/" + pszFile).c_str() );
+ 
+ 	if ( file )
+ 	{
+diff --git a/cl_dll/texturemanager.cpp b/cl_dll/texturemanager.cpp
+index f460c7ec148893c109df7b49664385bd8a88f413..e8550aa0bb12c65e3aa75be865dd79e1e43c64a4 100644
+--- a/cl_dll/texturemanager.cpp
++++ b/cl_dll/texturemanager.cpp
+@@ -1,6 +1,7 @@
+ 
+ #include <string>
+ #include <list>
++#include "asset_path.h"
+ 
+ #include "hud.h"
+ #include "cl_util.h"
+@@ -31,14 +32,12 @@ CTextureManager::CTextureManager()
+ {
+ }
+ 
+-CTextureManager::~CTextureManager()
+-{
+-	LevelInit();
+-}
++CTextureManager::~CTextureManager() = default;
+ 
+ void CTextureManager::CheckMipmapSupport( void )
+ {
+-	const char *extensions = strdup( (const char *)glGetString( GL_EXTENSIONS ) );
++	const char *extensions = (const char *)glGetString( GL_EXTENSIONS );
++	if ( !extensions ) return;
+ 	float version = atof( (const char *)glGetString( GL_VERSION ) );
+ 
+ 	if ( isExtensionSupported( "GL_SGIS_generate_mipmap", extensions ) || isExtensionSupported( "GL_EXT_generate_mipmap", extensions ) )
+@@ -198,7 +197,7 @@ std::string CTextureManager::ImportFrames( const std::string &name, int *count )
+ 	base = path;
+ 	path += "/";
+ 
+-	if ( !_access( path.c_str(), 0 ) )
++	if ( !_access( CoFReadPath( path.c_str() ).c_str(), 0 ) )
+ 	{
+ 		path += name;
+ 		base = path;
+@@ -246,7 +245,7 @@ std::string CTextureManager::ImportImageFile( const std::string &path )
+ 
+ bool CTextureManager::IsHardware( void )
+ {
+-	return IEngineStudio.IsHardware() == 1;
++	return IEngineStudio.IsHardware && IEngineStudio.IsHardware() == 1;
+ }
+ 
+ void CTextureManager::LevelInit( void )
+diff --git a/cl_dll/tri.cpp b/cl_dll/tri.cpp
+index 8b932c2b1103337b9f84d49ead94789e1543db83..75f9f64ca224aa17a8c6154ecd4726f6f8b25e15 100644
+--- a/cl_dll/tri.cpp
++++ b/cl_dll/tri.cpp
+@@ -12,6 +12,7 @@
+ 
+ #include "hud.h"
+ #include "cl_util.h"
++#include "frame_size.h"
+ #include "wrect.h"
+ 
+ // Triangle rendering apis are in gEngfuncs.pTriAPI
+@@ -171,19 +172,21 @@ Orthogonal polygons
+ 
+ void OrthoQuad(int x1, int y1, int x2, int y2)
+ {
++	const float sx = CoFFrameWidth() / float(ScreenWidth);
++	const float sy = CoFFrameHeight() / float(ScreenHeight);
+ 	gEngfuncs.pTriAPI->Begin(TRI_QUADS); //start our quad
+ 
+ 		gEngfuncs.pTriAPI->TexCoord2f(0.01, 0.01);
+-		gEngfuncs.pTriAPI->Vertex3f(x1, y1, 0);
++		gEngfuncs.pTriAPI->Vertex3f(x1 * sx, y1 * sy, 0);
+ 
+ 		gEngfuncs.pTriAPI->TexCoord2f(0.01, 0.99);
+-		gEngfuncs.pTriAPI->Vertex3f(x1, y2, 0);
++		gEngfuncs.pTriAPI->Vertex3f(x1 * sx, y2 * sy, 0);
+ 
+ 		gEngfuncs.pTriAPI->TexCoord2f(0.99, 0.99);
+-		gEngfuncs.pTriAPI->Vertex3f(x2, y2, 0);
++		gEngfuncs.pTriAPI->Vertex3f(x2 * sx, y2 * sy, 0);
+ 
+ 		gEngfuncs.pTriAPI->TexCoord2f(0.99f, 0.01);
+-		gEngfuncs.pTriAPI->Vertex3f(x2, y1, 0);
++		gEngfuncs.pTriAPI->Vertex3f(x2 * sx, y1 * sy, 0);
+ 
+ 	gEngfuncs.pTriAPI->End(); //end our list of vertexes
+ 
+@@ -244,18 +247,20 @@ void DrawSpriteAsPoly( HSPRITE hspr, wrect_t *rect, wrect_t *screenpos, int mode
+ 	float y = rect->top / (float)SPR_Height(hspr, 0) + 0.01;
+ 	float y2 = rect->bottom / (float)SPR_Height(hspr, 0) - 0.01;
+ 
++	const float sx = CoFFrameWidth() / float(ScreenWidth);
++	const float sy = CoFFrameHeight() / float(ScreenHeight);
+ 	gEngfuncs.pTriAPI->Begin(TRI_QUADS); //start our quad
+ 		gEngfuncs.pTriAPI->TexCoord2f(x, y);
+-		gEngfuncs.pTriAPI->Vertex3f(screenpos->left, screenpos->top, 0);
++		gEngfuncs.pTriAPI->Vertex3f(screenpos->left * sx, screenpos->top * sy, 0);
+ 
+ 		gEngfuncs.pTriAPI->TexCoord2f(x, y2);
+-		gEngfuncs.pTriAPI->Vertex3f(screenpos->left, screenpos->bottom, 0);
++		gEngfuncs.pTriAPI->Vertex3f(screenpos->left * sx, screenpos->bottom * sy, 0);
+ 
+ 		gEngfuncs.pTriAPI->TexCoord2f(x2, y2);
+-		gEngfuncs.pTriAPI->Vertex3f(screenpos->right, screenpos->bottom, 0);
++		gEngfuncs.pTriAPI->Vertex3f(screenpos->right * sx, screenpos->bottom * sy, 0);
+ 
+ 		gEngfuncs.pTriAPI->TexCoord2f(x2, y);
+-		gEngfuncs.pTriAPI->Vertex3f(screenpos->right, screenpos->top, 0);
++		gEngfuncs.pTriAPI->Vertex3f(screenpos->right * sx, screenpos->top * sy, 0);
+ 	gEngfuncs.pTriAPI->End();
+ }
+ 
+diff --git a/cl_dll/vgui_SchemeManager.cpp b/cl_dll/vgui_SchemeManager.cpp
+index 22de127dfc392f5d68bb3b9813ca1b3d43b0d4b9..fa3f0077db75a2ceb1aaf83ba137ddb0487ff546 100644
+--- a/cl_dll/vgui_SchemeManager.cpp
++++ b/cl_dll/vgui_SchemeManager.cpp
+@@ -128,12 +128,16 @@ SchemeHandle_t CSchemeManager::LoadScheme( const char *schemeName )
+ 
+ 	int resArrayIndex = 0;
+ 	int i2 = 0;
+-	while ((resArray[i2] <= ScreenWidth) && (i2 < 9))
++	while (i2 < 9 && resArray[i2] <= ScreenWidth)
+ 	{
+ 		resArrayIndex = i2;
+ 		i2++;
+ 	}
+ 
++#if defined(__APPLE__)
++	if ( !stricmp(schemeName, "Default Text") ) schemeName = "inventory";
++	else if ( !stricmp(schemeName, "impact") ) schemeName = "chaptertitle";
++#endif
+ 	while(pFontData == NULL && resArrayIndex >= 0)
+ 	{
+ 		sprintf(fontFilename, "gfx/vgui/fonts/%d_%s.tga", resArray[resArrayIndex], schemeName);
+diff --git a/cl_dll/wavfix.cpp b/cl_dll/wavfix.cpp
+index 9259774ec517de96ab87fd25161a39f95baa2baa..00564c5cc9db0c479e6249006663221ff73396c4 100644
+--- a/cl_dll/wavfix.cpp
++++ b/cl_dll/wavfix.cpp
+@@ -478,7 +478,9 @@ static bool IsWav( const char *name )
+ static void ScanSoundDir( const char *gamedir, const char *rel, int depth )
+ {
+ 	char path[2048];
+-	snprintf( path, sizeof( path ), "%s/%s", gamedir, rel );
++	const char *root = getenv( "XASH3D_RODIR" );
++	if( !root || !*root ) root = ".";
++	snprintf( path, sizeof( path ), "%s/%s/%s", root, gamedir, rel );
+ 
+ 	DIR *d = opendir( path );
+ 
+@@ -495,11 +497,11 @@ static void ScanSoundDir( const char *gamedir, const char *rel, int depth )
+ 		char childrel[1536];
+ 		char child[2048];
+ 		snprintf( childrel, sizeof( childrel ), "%s/%s", rel, e->d_name );
+-		snprintf( child, sizeof( child ), "%s/%s", gamedir, childrel );
++		snprintf( child, sizeof( child ), "%s/%s/%s", root, gamedir, childrel );
+ 
+ 		struct stat st;
+ 
+-		if( stat( child, &st ))
++		if( lstat( child, &st ) || S_ISLNK( st.st_mode ))
+ 			continue;
+ 
+ 		if( S_ISDIR( st.st_mode ))
+@@ -554,7 +556,7 @@ static void RunWavFix( void )
+ 
+ 	if( fp )
+ 	{
+-		fprintf( fp, "%d\n", WAVFIX_VERSION );
++		if( !g_iCoFWavFailed ) fprintf( fp, "%d\n", WAVFIX_VERSION );
+ 		fclose( fp );
+ 	}
+ 
+diff --git a/dlls/DualPistol.cpp b/dlls/DualPistol.cpp
+index e73b30fa88700fc3c2c370aa11f9ee6a61dbbbd9..1421b24368faab4ca85404cae3f38e44b8613453 100644
+--- a/dlls/DualPistol.cpp
++++ b/dlls/DualPistol.cpp
+@@ -1,3 +1,4 @@
++#include "asset_path.h"
+ /***
+ *
+ *	Copyright (c) 1996-2002, Valve LLC. All rights reserved.
+@@ -84,7 +85,7 @@ void MessageGet( int phonemessage )
+ 	char sLineText[256];
+ 	char DestinationText[256];
+ 
+-	std::ifstream file( sFileName );
++	std::ifstream file( CoFReadPath( sFileName ).c_str() );
+ 	std::string line;
+ 
+ 	std::string SourceString;
+diff --git a/dlls/MobilePhone.cpp b/dlls/MobilePhone.cpp
+index 54fefb95517e34ab4409299fcf367c0f6d04c996..dcb7286976c4cc185fa2c66f63304cd2e69cda2e 100644
+--- a/dlls/MobilePhone.cpp
++++ b/dlls/MobilePhone.cpp
+@@ -1,3 +1,4 @@
++#include "asset_path.h"
+ /***
+ *
+ *	Copyright (c) 1996-2002, Valve LLC. All rights reserved.
+@@ -503,7 +504,7 @@ void CMobile::MessageGet( void )
+ 	char sLineText[256];
+ 	char DestinationText[256];
+ 
+-	std::ifstream file( sFileName );
++	std::ifstream file( CoFReadPath( sFileName ).c_str() );
+ 	std::string line;
+ 
+ 	std::string SourceString;
+diff --git a/dlls/MonsterCustom.cpp b/dlls/MonsterCustom.cpp
+index d1b63f2f5d5e3db675976325623d9c421c566353..14b350b2f03c4a15c465b4159be51e65aa6b5e23 100644
+--- a/dlls/MonsterCustom.cpp
++++ b/dlls/MonsterCustom.cpp
+@@ -92,7 +92,7 @@ TYPEDESCRIPTION	CCustomMonster::m_SaveData[] =
+ 	DEFINE_FIELD( CCustomMonster, attackhitsound1, FIELD_STRING ),
+ 	DEFINE_FIELD( CCustomMonster, attackhitsound2, FIELD_STRING ),
+ 	DEFINE_FIELD( CCustomMonster, attackhitwallsound1, FIELD_STRING ),
+-	DEFINE_FIELD( CCustomMonster, attackhitwallsound1, FIELD_STRING ),
++	DEFINE_FIELD( CCustomMonster, attackhitwallsound2, FIELD_STRING ),
+ 	DEFINE_FIELD( CCustomMonster, attackmisssound1, FIELD_STRING ),
+ 	DEFINE_FIELD( CCustomMonster, attackmisssound2, FIELD_STRING ),
+ };
+diff --git a/dlls/SubtitleMain.cpp b/dlls/SubtitleMain.cpp
+index ef6d0d3184a35bc0e60cbb3277c00b9e9cd229f9..6ccac3dfc7095f18b59c780dfea2e1e5d4e81dda 100644
+--- a/dlls/SubtitleMain.cpp
++++ b/dlls/SubtitleMain.cpp
+@@ -1,3 +1,4 @@
++#include "asset_path.h"
+ //=========================================================
+ //=========================================================
+ 
+@@ -93,7 +94,7 @@ void CSubtitle::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE use
+ 		break;
+ 	}
+ 
+-	std::ifstream file( sFileName );
++	std::ifstream file( CoFReadPath( sFileName ).c_str() );
+ 	std::string line;
+ 	char DestinationText[256];
+ 	std::string SourceString;
+diff --git a/dlls/Subtitle_Multiple.cpp b/dlls/Subtitle_Multiple.cpp
+index fcccaad9edababdc3527a423df970f544d0012b0..f48c6e8830ac0ed1f1744ce5f18974269f67c6cb 100644
+--- a/dlls/Subtitle_Multiple.cpp
++++ b/dlls/Subtitle_Multiple.cpp
+@@ -34,8 +34,8 @@ public:
+ 
+ 	void EXPORT ChangeSubtitle( void );
+ 
+-	int m_iSubtitleNumber[32];
+-	float m_fSubtitleNumberNext[32];
++	int m_iSubtitleNumber[33];
++	float m_fSubtitleNumberNext[33];
+ 	int m_iCurrentSubtitle;
+ 	float m_flStartTime;
+ 
+diff --git a/dlls/animation.cpp b/dlls/animation.cpp
+index c02ef8e9732f7fe692b4ad4bccbac9f695701aa1..8c4b979c40b6036e14b5c04f8a41ed44ae396dcc 100644
+--- a/dlls/animation.cpp
++++ b/dlls/animation.cpp
+@@ -153,6 +153,24 @@ int IsSoundEvent( int eventNumber )
+ }
+ 
+ 
++static char *AnimationSound( char *name )
++{
++	static char crawl[][32] = {
++		"slower/k_crawl1.wav", "slower/k_crawl2.wav", "slower/k_crawl3.wav",
++		"slower/k_crawl4.wav", "slower/k_crawl5.wav", "slower/k_crawl6.wav",
++		"slower/k_crawl7.wav"
++	};
++	const int prefix = sizeof("krypande/k_crawl") - 1;
++	if ( !strnicmp( name, "krypande/k_crawl", prefix ) && name[prefix] >= '1'
++		&& name[prefix] <= '7' && !stricmp( name + prefix + 1, ".wav" ) )
++		return crawl[name[prefix] - '1'];
++	if ( !stricmp( name, "sound/faster/faster_special.wav" )
++		|| !stricmp( name, "sound/player/player_impaled.wav" )
++		|| !stricmp( name, "sound/player/player_stab_head.wav" ) )
++		return name + sizeof("sound/") - 1;
++	return name;
++}
++
+ void SequencePrecache( void *pmodel, const char *pSequenceName )
+ {
+ 	int index = LookupSequence( pmodel, pSequenceName );
+@@ -185,7 +203,7 @@ void SequencePrecache( void *pmodel, const char *pSequenceName )
+ 					ALERT( at_error, "Bad sound event %d in sequence %s :: %s (sound is \"%s\")\n", pevent[i].event, pstudiohdr->name, pSequenceName, pevent[i].options );
+ 				}
+ 
+-				PRECACHE_SOUND( (char *)(gpGlobals->pStringBase + ALLOC_STRING(pevent[i].options) ) );
++				PRECACHE_SOUND( (char *)(gpGlobals->pStringBase + ALLOC_STRING(AnimationSound( pevent[i].options )) ) );
+ 			}
+ 		}
+ 	}
+@@ -330,7 +348,8 @@ int GetAnimationEvent( void *pmodel, entvars_t *pev, MonsterEvent_t *pMonsterEve
+ 			((pseqdesc->flags & STUDIO_LOOPING) && flEnd >= pseqdesc->numframes - 1 && pevent[index].frame < flEnd - pseqdesc->numframes + 1) )
+ 		{
+ 			pMonsterEvent->event = pevent[index].event;
+-			pMonsterEvent->options = pevent[index].options;
++			pMonsterEvent->options = IsSoundEvent( pMonsterEvent->event )
++				? AnimationSound( pevent[index].options ) : pevent[index].options;
+ 			return index + 1;
+ 		}
+ 	}
+diff --git a/dlls/effects.cpp b/dlls/effects.cpp
+index 5f8141492cefe12bd3463a3cd82b558eedcc9fbb..23617b3af81c30be4eb34b909d03aa00ea479ea5 100644
+--- a/dlls/effects.cpp
++++ b/dlls/effects.cpp
+@@ -2298,6 +2298,24 @@ void CEnvModel::Think( void )
+ 		SetNextThink( 0.1 );
+ }
+ 
++static const char *EnvModelSequenceAlias( const char *model, const char *requested )
++{
++	static const struct { const char *model, *requested, *actual; } aliases[] =
++	{
++		{ "models/Props/Vaxter/bigtree1.mdl", "idle", "idle1" },
++		{ "models/Props/Vaxter/buske.mdl", "idle", "idle2" },
++		{ "models/Props/Vaxter/lowpolygran.mdl", "idle1", "idle" },
++		{ "models/cutscene/polis1.mdl", "doc1_scene1", "idle1" },
++		{ "models/Props/Blandat/humanflower2.mdl", "smash", "idle" }
++	};
++	for ( const auto &alias : aliases )
++	{
++		if ( !stricmp( model, alias.model ) && !stricmp( requested, alias.requested ) )
++			return alias.actual;
++	}
++	return NULL;
++}
++
+ void CEnvModel :: SetSequence( void )
+ {
+ 	int iszSeq;
+@@ -2308,18 +2326,35 @@ void CEnvModel :: SetSequence( void )
+ 		iszSeq = m_iszSequence_On;
+ 
+ 	if (!iszSeq)
++	{
++		studiohdr_t *hdr = (studiohdr_t *)GET_MODEL_PTR( ENT(pev) );
++		if ( hdr && hdr->numseq == 1 && pev->sequence == 1 && pev->model
++			&& !stricmp( STRING( pev->model ), "models/props/inomhusd/lysrorreal.mdl" ) )
++		{
++			pev->sequence = 0;
++			pev->frame = 0;
++			ResetSequenceInfo();
++		}
+ 		return;
++	}
+ 
+ 	VisibilityCheck();
+ 
+ 	pev->sequence = LookupSequence( STRING( iszSeq ));
+ 
++	if ( pev->sequence == -1 && pev->model )
++	{
++		const char *alias = EnvModelSequenceAlias( STRING( pev->model ), STRING( iszSeq ) );
++		if ( alias )
++			pev->sequence = LookupSequence( alias );
++	}
++
+ 	if (pev->sequence == -1)
+ 	{
+ 		if (pev->targetname)
+ 			ALERT( at_error, "env_model %s: unknown sequence \"%s\"\n", STRING( pev->targetname ), STRING( iszSeq ));
+ 		else
+-			ALERT( at_error, "env_model: unknown sequence \"%s\"\n", STRING( pev->targetname ), STRING( iszSeq ));
++			ALERT( at_error, "env_model %s: unknown sequence \"%s\"\n", STRING( pev->model ), STRING( iszSeq ));
+ 		pev->sequence = 0;
+ 	}
+ 
+@@ -6514,7 +6549,7 @@ void CCofGiveItems::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE
+ 	if ( !pev->message )
+ 		return;
+ 
+-	if ( !pActivator->IsPlayer() )
++	if ( !pActivator || !pActivator->IsPlayer() )
+ 		return;
+ 
+ 	CBasePlayer *pPlayer = GetClassPtr( (CBasePlayer *)pActivator->pev );
+@@ -8486,7 +8521,7 @@ LINK_ENTITY_TO_CLASS( cof_leveltrigger, CCofLevelTrigger );
+ 
+ TYPEDESCRIPTION	CCofLevelTrigger::m_SaveData[] =
+ {
+-	DEFINE_FIELD( CCofLevelTrigger, m_sMap, FIELD_INTEGER ),
++	DEFINE_FIELD( CCofLevelTrigger, m_sMap, FIELD_STRING ),
+ };
+ 
+ IMPLEMENT_SAVERESTORE( CCofLevelTrigger, CBaseEntity );
+@@ -10317,9 +10352,20 @@ public:
+ 
+ LINK_ENTITY_TO_CLASS( cof_monster_random_spawn, CCofMonsterRandomSpawn );
+ 
++static bool IsEmptyBusCitySlot( const entvars_t *slot )
++{
++	return slot->message && slot->targetname
++		&& FStrEq( STRING( slot->message ), "monster_children" )
++		&& FStrEq( STRING( slot->targetname ), "group1" )
++		&& FStrEq( STRING( gpGlobals->mapname ), "c_buscity" )
++		&& FStrEq( STRING( slot->classname ), "cof_monster_random_spawn" );
++}
++
+ void CCofMonsterRandomSpawn::Precache( void )
+ {
+-	if ( pev->message )
++	if ( IsEmptyBusCitySlot( pev ) )
++		ALERT( at_debug, "c_buscity group1 keeps an empty monster_children slot at %.0f %.0f %.0f\n", pev->origin.x, pev->origin.y, pev->origin.z );
++	else if ( pev->message )
+ 		UTIL_PrecacheOther( STRING(pev->message) );
+ 
+ 	if ( pev->model )
+@@ -10397,6 +10443,12 @@ void CCofMonsterRandomSpawn::DoSpawnStuff( void )
+ 
+ 		if ( pList[random] && i <= max )
+ 		{
++			if ( IsEmptyBusCitySlot( pList[random]->pev ) )
++			{
++				pList[random] = NULL;
++				continue;
++			}
++
+ 			CBaseEntity *pNerd = CBaseEntity::Create( (char *)STRING(pList[random]->pev->message), pList[random]->pev->origin, pList[random]->pev->angles, NULL );
+ 
+ 			if ( pNerd && strstr( STRING(pNerd->pev->classname), "_slower" ) )
+diff --git a/dlls/monsters.cpp b/dlls/monsters.cpp
+index 6c300ecbeb88cfaf9c727aa4848024695c024062..651c9e90d312ccaff33257d539806182d02576e8 100644
+--- a/dlls/monsters.cpp
++++ b/dlls/monsters.cpp
+@@ -1414,6 +1414,10 @@ void CBaseMonster :: SetActivity ( Activity NewActivity )
+ 	int	iSequence;
+ 
+ 	iSequence = LookupActivity ( NewActivity );
++	if ( iSequence == ACTIVITY_NOT_AVAILABLE && NewActivity == ACT_IDLE &&
++		( FClassnameIs( pev, "wheelchair" ) || FClassnameIs( pev, "monster_doctorboss" ) ) )
++		iSequence = LookupSequence( "idle" );
++
+ 
+ 	// Set to the desired anim, or default anim if the desired is not present
+ 	if ( iSequence > ACTIVITY_NOT_AVAILABLE )
+diff --git a/dlls/nodes.cpp b/dlls/nodes.cpp
+index ba044721ef6be3dea8bf64b8bc113d8577b30f65..c07851fc162a1d3d9f3c834a8b0924d3a921ba47 100644
+--- a/dlls/nodes.cpp
++++ b/dlls/nodes.cpp
+@@ -283,6 +283,10 @@ int CGraph::HandleLinkEnt( int iNode, entvars_t *pevLinkEnt, int afCapMask, NODE
+ 	{
+ 		return TRUE;
+ 	}
++	else if ( FClassnameIs( pevLinkEnt, "func_wall" ) )
++	{
++		return FALSE;
++	}
+ 	else
+ 	{
+ 		ALERT( at_aiconsole, "Unhandled Ent in Path %s\n", STRING( pevLinkEnt->classname ) );
+diff --git a/dlls/plats.cpp b/dlls/plats.cpp
+index d8d39256baa8475c42d9148ccf242eab10210e33..dbb903528a837d00f65e18844236c759ef8e217b 100644
+--- a/dlls/plats.cpp
++++ b/dlls/plats.cpp
+@@ -1395,18 +1395,20 @@ void CFuncTrackTrain :: Precache( void )
+ 	case 6: pev->noise = MAKE_STRING("plats/ttrain7.wav");break;
+ 	}
+ 
++	m_usAdjustPitch = PRECACHE_EVENT( 1, "events/train.sc" );
++
++	if (!pev->noise)
++		return;
++
+ 	if (FStringNull(pev->noise1))
+ 		pev->noise1 = MAKE_STRING("plats/ttrain_brake1.wav");
+ 
+ 	if (FStringNull(pev->noise2))
+ 		pev->noise2 = MAKE_STRING("plats/ttrain_start1.wav");
+ 
+-	if (pev->noise)
+-		PRECACHE_SOUND((char*)STRING(pev->noise)); //LRC
++	PRECACHE_SOUND((char*)STRING(pev->noise));
+ 	PRECACHE_SOUND((char*)STRING(pev->noise1));
+ 	PRECACHE_SOUND((char*)STRING(pev->noise2));
+-
+-	m_usAdjustPitch = PRECACHE_EVENT( 1, "events/train.sc" );
+ }
+ 
+ TYPEDESCRIPTION	CFuncTrackTrain::m_SaveData[] = 
+diff --git a/dlls/player.cpp b/dlls/player.cpp
+index 14cb100b4a73f7015096c59de809d1906173776c..cb9027f9781ecdfaa2eb689122f206459e1dc4cd 100644
+--- a/dlls/player.cpp
++++ b/dlls/player.cpp
+@@ -1,3 +1,4 @@
++#include "asset_path.h"
+ #include <stdint.h>
+ /***
+ *
+@@ -849,7 +850,7 @@ TYPEDESCRIPTION	CBasePlayer::m_playerSaveData[] =
+ 	DEFINE_FIELD( CBasePlayer, m_iHeadShieldOn, FIELD_INTEGER ),
+ 	DEFINE_FIELD( CBasePlayer, m_bJustJumped, FIELD_BOOLEAN ),
+ 	DEFINE_FIELD( CBasePlayer, m_flMaxJustJumpedTime, FIELD_TIME ),
+-	DEFINE_FIELD( CBasePlayer, m_sCustomObjectives, FIELD_TIME ),
++	DEFINE_FIELD( CBasePlayer, m_sCustomObjectives, FIELD_STRING ),
+ 	DEFINE_FIELD( CBasePlayer, m_bUsedVanNumber, FIELD_BOOLEAN ),
+ };
+ 
+@@ -14393,7 +14394,7 @@ void CBasePlayer::AddDocument( CCoFDocument *pDocument )
+ 
+ 			std::vector<std::string> text_file;
+ 
+-			std::ifstream ifs( sFileName );
++			std::ifstream ifs( CoFReadPath( sFileName ).c_str() );
+ 			std::string temp;
+ 			char DestinationText[256];
+ 
+@@ -14819,7 +14820,7 @@ void CBasePlayer::MultiplayerTouch( CBaseEntity *pOther )
+ 
+ std::string CBasePlayer::EncryptStatsFile( std::string value, std::string key )
+ {
+-	return NULL;
++	return std::string();
+ }
+ 
+ bool CBasePlayer::CheckBeatenEnding( int ending )
+diff --git a/dlls/sound.cpp b/dlls/sound.cpp
+index 8793e6e897a46ce5b8f6ce70b04d2cce978395b8..cc90ba1c4f7f092cca0820f2c0006602723f74f8 100644
+--- a/dlls/sound.cpp
++++ b/dlls/sound.cpp
+@@ -1170,7 +1170,7 @@ LINK_ENTITY_TO_CLASS( trigger_sound, CTriggerSound );
+ TYPEDESCRIPTION	CTriggerSound::m_SaveData[] = 
+ {
+ 	DEFINE_FIELD( CTriggerSound, m_flRoomtype, FIELD_FLOAT ),
+-	DEFINE_FIELD( CTriggerSound, m_iszMaster, FIELD_FLOAT ),
++	DEFINE_FIELD( CTriggerSound, m_iszMaster, FIELD_STRING ),
+ };
+ 
+ IMPLEMENT_SAVERESTORE( CTriggerSound, CBaseDelay );
+diff --git a/dlls/triggers.cpp b/dlls/triggers.cpp
+index aa36f83a767d04d1f117b2e9b2dffa3fa8fa5240..e32dffb5ef698698ee8a521d506d06fe17b72c2d 100644
+--- a/dlls/triggers.cpp
++++ b/dlls/triggers.cpp
+@@ -3592,8 +3592,14 @@ int CChangeLevel::ChangeList( LEVELLIST *pLevelList, int maxList )
+ 		pTrigger = GetClassPtr((CChangeLevel *)pChangelevel->pev);
+ 		if ( pTrigger )
+ 		{
+-			// Find the corresponding landmark
+-			pentLandmark = FindLandmark( pTrigger->m_szLandmarkName );
++			const char *map = STRING( gpGlobals->mapname );
++			const char *landmark = pTrigger->m_szLandmarkName;
++			const bool unused =
++				( FStrEq( map, "c_start" ) && FStrEq( landmark, "land2b" ) ) ||
++				( FStrEq( map, "c_apartment2" ) && FStrEq( landmark, "land4" ) );
++			pentLandmark = unused && FStrEq( pTrigger->m_szMapName, "c_apartment1" )
++				&& !UTIL_FindEntityByTargetname( NULL, landmark )
++				? NULL : FindLandmark( landmark );
+ 			if ( pentLandmark )
+ 			{
+ 				// Build a list of unique transitions
+diff --git a/dlls/util.cpp b/dlls/util.cpp
+index f64b0bc69e6ddcf2c579f405c7c5f9dc6892426e..06d86dfdc041787fcfb409b9a145e4c734ded81b 100644
+--- a/dlls/util.cpp
++++ b/dlls/util.cpp
+@@ -3230,10 +3230,13 @@ int CRestore::ReadField( void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCou
+ 						// Input and Output sizes are different!
+ 						entityIndex = *( int *)pInputData;
+ 						pent = EntityFromIndex( entityIndex );
+-						if ( pent )
+-							*((EHANDLE *)pOutputData) = CBaseEntity::Instance(pent);
+-						else
+-							*((EHANDLE *)pOutputData) = NULL;
++						if ( !pent && entityIndex == 1 && gpGlobals->maxClients == 1
++							&& m_pdata->tableCount > 1 && m_pdata->pTable[1].id == 1
++							&& ( m_pdata->pTable[1].flags & FENTTABLE_REMOVED )
++							&& m_pdata->pTable[1].classname
++							&& FStrEq( STRING( m_pdata->pTable[1].classname ), "player" ) )
++							pent = INDEXENT( 1 );
++						((EHANDLE *)pOutputData)->Set( pent );
+ 					break;
+ 					case FIELD_ENTITY:
+ 						entityIndex = *( int *)pInputData;
+diff --git a/dlls/weapons.cpp b/dlls/weapons.cpp
+index 671331d9f76fdfe2870ddfc43fa8557ed4e15589..31bbd2e3ab65c4ff2c0e88f161209e1ee851f636 100644
+--- a/dlls/weapons.cpp
++++ b/dlls/weapons.cpp
+@@ -587,7 +587,7 @@ TYPEDESCRIPTION	CBasePlayerItem::m_SaveData[] =
+ 	DEFINE_FIELD( CBasePlayerItem, m_iRageLevel, FIELD_INTEGER ),
+ 	DEFINE_FIELD( CBasePlayerItem, m_fNextRageDecrease, FIELD_TIME ),
+ 	DEFINE_FIELD( CBasePlayerItem, m_iSprintIdleAnim1, FIELD_INTEGER ),
+-	DEFINE_FIELD( CBasePlayerItem, m_iSprintIdleAnim1, FIELD_TIME ),
++	DEFINE_FIELD( CBasePlayerItem, m_iSprintIdleAnim2, FIELD_INTEGER ),
+ 	DEFINE_FIELD( CBasePlayerItem, m_fReloadSpeed, FIELD_FLOAT ),
+ 	DEFINE_FIELD( CBasePlayerItem, m_bRifleReload, FIELD_BOOLEAN ),
+ 	DEFINE_FIELD( CBasePlayerItem, m_bWantToEndReload, FIELD_BOOLEAN ),
+diff --git a/engine/eiface.h b/engine/eiface.h
+index 2863319e34a9d67d4e04c337848fee399725d8e8..d5296a20f05df7b9d51104968aec9335de6bc9cd 100644
+--- a/engine/eiface.h
++++ b/engine/eiface.h
+@@ -362,7 +362,9 @@ typedef enum _fieldtypes
+ #define offsetof(s,m)	(size_t)&(((s *)0)->m)
+ #endif
+ 
+-#define _FIELD(type,name,fieldtype,count,flags)		{ fieldtype, #name, offsetof(type, name), count, flags }
++#define _FIELD(type,name,fieldtype,count,flags) \
++    { ((fieldtype) == FIELD_BOOLEAN && sizeof(((type *)0)->name) == (count) \
++        ? FIELD_CHARACTER : (fieldtype)), #name, offsetof(type, name), count, flags }
+ #define DEFINE_FIELD(type,name,fieldtype)		_FIELD(type, name, fieldtype, 1, 0)
+ #define DEFINE_ARRAY(type,name,fieldtype,count)		_FIELD(type, name, fieldtype, count, 0)
+ #define DEFINE_ENTITY_FIELD(name,fieldtype)		_FIELD(entvars_t, name, fieldtype, 1, 0 )
+diff --git a/game_shared/vgui_checkbutton2.cpp b/game_shared/vgui_checkbutton2.cpp
+index 34ae12639c13d0667ba97cd4ced0b16ee44c3d82..77449839aa6bf30b2c29c10aed4e7da30c44abab 100644
+--- a/game_shared/vgui_checkbutton2.cpp
++++ b/game_shared/vgui_checkbutton2.cpp
+@@ -21,6 +21,7 @@ CCheckButton2::CCheckButton2() :
+ 	m_pHandler( NULL ),
+ 	m_CheckboxPanel( NULL )
+ {
++	m_szText[0] = 0;
+ 	m_bOwnImages = false;
+ 	m_bChecked = false;
+ 	m_pChecked = m_pUnchecked = NULL;
+@@ -90,6 +91,16 @@ bool CCheckButton2::GetCheckboxLeft()
+ 	return m_bCheckboxLeft;
+ }
+ 
++void CCheckButton2::SetFont( vgui::Font *pFont )
++{
++	if( pFont )
++	{
++		m_Label.setFont( pFont );
++		m_Label.setText( m_szText );
++		SetupControls();
++	}
++}
++
+ void CCheckButton2::SetText( char const *pText, ... )
+ {
+ 	char str[512];
+@@ -100,6 +111,8 @@ void CCheckButton2::SetText( char const *pText, ... )
+ 	va_end( marker );
+ 	str[sizeof( str ) - 1] = 0;
+ 
++	strncpy( m_szText, str, sizeof( m_szText ) - 1 );
++	m_szText[sizeof( m_szText ) - 1] = 0;
+ 	m_Label.setText( str );
+ 	SetupControls();
+ }
+diff --git a/game_shared/vgui_checkbutton2.h b/game_shared/vgui_checkbutton2.h
+index 79fd025b031bd7fcb23041153b4b2810827d682d..9fe562b9881e82f7e05bbf064cc3dd2f150f689e 100644
+--- a/game_shared/vgui_checkbutton2.h
++++ b/game_shared/vgui_checkbutton2.h
+@@ -45,6 +45,7 @@ public:
+ 
+ 	// Set the label text.
+ 	void		SetText( char const *pText, ... );
++	void		SetFont( vgui::Font *pFont );
+ 	void		SetTextColor( int r, int g, int b, int a );
+ 
+ 	// You can register for change notification here.
+@@ -75,6 +76,7 @@ public:
+ 	bool		m_bOwnImages;
+ 
+ 	bool		m_bChecked;
++	char		m_szText[512];
+ };
+ }
+ #endif // VGUI_CHECKBUTTON2_H
+diff --git a/cl_dll/frame_size.h b/cl_dll/frame_size.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..30d61826e8833c2e725988140b3a4e3720411eb9
+--- /dev/null
++++ b/cl_dll/frame_size.h
+@@ -0,0 +1,9 @@
++#pragma once
++static inline int CoFFrameWidth() {
++    int w = (int)gEngfuncs.pfnGetCvarFloat("vid_width");
++    return w > 0 ? w : ScreenWidth;
++}
++static inline int CoFFrameHeight() {
++    int h = (int)gEngfuncs.pfnGetCvarFloat("vid_height");
++    return h > 0 ? h : ScreenHeight;
++}
+diff --git a/game_shared/asset_path.h b/game_shared/asset_path.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb51ae3c018888b9dcd8da41f865f90a9d6be85b
+--- /dev/null
++++ b/game_shared/asset_path.h
+@@ -0,0 +1,13 @@
++#pragma once
++#include <cstdlib>
++#include <string>
++#include <unistd.h>
++inline std::string CoFReadPath(const char *relative)
++{
++    std::string path(relative);
++    const char *root = std::getenv("XASH3D_RODIR");
++    if (!root || !*root || path.empty() || path[0] == '/' ||
++        path.find("..") != std::string::npos || access(relative, R_OK) == 0)
++        return path;
++    return std::string(root) + "/" + path;
++}

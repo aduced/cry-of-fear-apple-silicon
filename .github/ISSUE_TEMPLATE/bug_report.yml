@@ -1,0 +1,33 @@
+name: Report a problem
+description: Report a crash, setup issue or gameplay bug on Apple Silicon.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out Steam account details, personal folder paths, save files and game content. Redact usernames from any log excerpts.
+  - type: input
+    id: system
+    attributes:
+      label: Mac chip, macOS version and app version
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: Setup step or campaign location
+      placeholder: First launch, apartment building or map name
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened?
+      description: Include the steps, what you expected and whether it happens every time.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Relevant log lines (optional)
+      description: For new installations, look in ~/Library/Application Support/Cry of Fear/Logs/Latest.log. Remove personal details before posting.
+      render: text

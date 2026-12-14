@@ -1,0 +1,115 @@
+diff --git a/BaseMenu.cpp b/BaseMenu.cpp
+index de44eb6c7355b63b0e75927c028a65ecae451ab6..2aa02ff4fdf344db24ddcc09904effddfe492c8e 100644
+--- a/BaseMenu.cpp
++++ b/BaseMenu.cpp
+@@ -1100,6 +1100,14 @@ static void UI_LoadSounds( void )
+ 		}
+ 		else
+ 			Q_strncpy( uiStatic.sounds[i], uiSounds[i], sizeof( uiStatic.sounds[i] ) );
++
++		if ( !EngFuncs::FileExists( uiStatic.sounds[i] ) )
++		{
++			const char *button = ( i == SND_OUT || i == SND_REMOVEKEY || i == SND_BUZZ )
++				? "sound/ui/buttonclickrelease.wav" : "sound/ui/buttonclick.wav";
++			if ( EngFuncs::FileExists( button ) )
++				Q_strncpy( uiStatic.sounds[i], button, sizeof( uiStatic.sounds[i] ) );
++		}
+ 	}
+ }
+ 
+diff --git a/font/BaseFontBackend.cpp b/font/BaseFontBackend.cpp
+index abf987c9a950d0fc74af7f31e50896f993120528..a8f9eea09f8d320fa3a00eda747f17e85b6808d2 100644
+--- a/font/BaseFontBackend.cpp
++++ b/font/BaseFontBackend.cpp
+@@ -323,11 +323,10 @@ void CBaseFont::ApplyBlur(Size rgbaSz, byte *rgba)
+ 	if( !m_iBlur )
+ 		return;
+ 
+-	const int size = rgbaSz.w * rgbaSz.h * 4;
+-	byte *src = new byte[size];
++	const int w = rgbaSz.w, h = rgbaSz.h;
++	if( w <= 0 || h <= 0 )
++		return;
+ 	double sigma2;
+-	memcpy( src, rgba, size );
+-
+ 	sigma2 = 0.5 * m_iBlur;
+ 	sigma2 *= sigma2;
+ 	double *distribution = new double[m_iBlur * 2 + 1];
+@@ -342,45 +341,33 @@ void CBaseFont::ApplyBlur(Size rgbaSz, byte *rgba)
+ 	}
+ 
+ 
+-	for( int y = 0; y < rgbaSz.h; y++ )
++	double *rowAlpha = new double[w * h];
++	for( int y = 0; y < h; y++ )
+ 	{
+-		for( int x = 0; x < rgbaSz.w; x++ )
++		for( int x = 0; x < w; x++ )
+ 		{
+-			GetBlurValueForPixel( distribution, src, Point(x, y), rgbaSz, rgba );
+-
+-			rgba += 4;
++			double a = 0;
++			const int limit = Q_min( x + m_iBlur, w );
++			for( int u = Q_max( x - m_iBlur, 0 ); u < limit; u++ )
++				a += rgba[4 * ( y * w + u ) + 3] * distribution[u - x + m_iBlur];
++			rowAlpha[y * w + x] = a;
+ 		}
+ 	}
+-
+-	delete[] distribution;
+-	delete[] src;
+-}
+-
+-void CBaseFont::GetBlurValueForPixel( double *distribution, const byte *src, Point srcPt, Size srcSz, byte *dest )
+-{
+-	double accum = 0.0f;
+-
+-	// scan the positive x direction
+-	int maxX = Q_min( srcPt.x + m_iBlur, srcSz.w );
+-	int minX = Q_max( srcPt.x - m_iBlur, 0 );
+-	for( int x = minX; x < maxX; x++ )
++	for( int y = 0; y < h; y++ )
+ 	{
+-		int maxY = Q_min( srcPt.y + m_iBlur, srcSz.h );
+-		int minY = Q_max( srcPt.y - m_iBlur, 0);
+-		for (int y = minY; y < maxY; y++)
++		const int limit = Q_min( y + m_iBlur, h );
++		for( int x = 0; x < w; x++ )
+ 		{
+-			const byte *srcPos = src + ((x + (y * srcSz.w)) * 4);
+-
+-			// muliply by the value matrix
+-			double weight = distribution[(x - srcPt.x) + m_iBlur];
+-			double weight2 = distribution[(y - srcPt.y) + m_iBlur];
+-			accum += ( srcPos[3] ) * (weight * weight2);
++			double a = 0;
++			for( int v = Q_max( y - m_iBlur, 0 ); v < limit; v++ )
++				a += rowAlpha[v * w + x] * distribution[v - y + m_iBlur];
++			rgba[0] = rgba[1] = rgba[2] = 255;
++			rgba[3] = Q_min( (int)(a + 0.5), 255 );
++			rgba += 4;
+ 		}
+ 	}
+-
+-	// all the values are the same for fonts, just use the calculated alpha
+-	dest[0] = dest[1] = dest[2] = 255;
+-	dest[3] = Q_min( (int)(accum + 0.5), 255);
++	delete[] rowAlpha;
++	delete[] distribution;
+ }
+ 
+ void CBaseFont::ApplyOutline(Point pt, Size rgbaSz, byte *rgba)
+diff --git a/font/BaseFontBackend.h b/font/BaseFontBackend.h
+index ff53fa93af7d114089662c7765ac8c8fa06d54c6..226a3e1cdfda9d3897b25191d02720c8fb14ea6e 100644
+--- a/font/BaseFontBackend.h
++++ b/font/BaseFontBackend.h
+@@ -116,7 +116,6 @@ private:
+ 	bool ReadFromCache( const char *filename, charRange_t *range, size_t rangeSize );
+ 	void SaveToCache( const char *filename, charRange_t *range, size_t rangeSize, CBMP *bmp );
+ 
+-	void GetBlurValueForPixel( double *distribution, const byte *src, Point srcPt, Size srcSz, byte *dest );
+ 
+ 	struct glyph_t
+ 	{
