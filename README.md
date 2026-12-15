@@ -2,9 +2,9 @@
 
 Play the single-player campaign on an Apple Silicon Mac with a native ARM64 app. No Wine, Rosetta or developer tools are needed for gameplay.
 
-**[Download the Mac DMG](https://github.com/aduced/cry-of-fear-apple-silicon/releases/download/v0.1.1/Cry-of-Fear-Apple-Silicon.dmg)** · [Release notes and checksum](https://github.com/aduced/cry-of-fear-apple-silicon/releases/tag/v0.1.1)
+**[Download the Mac DMG](https://github.com/aduced/cry-of-fear-apple-silicon/releases/download/v0.1.2/Cry-of-Fear-Apple-Silicon.dmg)** · [Release notes and checksum](https://github.com/aduced/cry-of-fear-apple-silicon/releases/tag/v0.1.2)
 
-**Preview 0.1.1** · Apple Silicon · macOS 27.2 or later
+**Preview 0.1.2** · Apple Silicon · macOS 27.2 or later
 
 ## Install and play
 
@@ -30,7 +30,7 @@ Open Steam and sign in. Enter `steam://open/console` in your browser’s address
 download_depot 223710 223711
 ```
 
-Steam prints the download location when it finishes. Use **Choose Folder**, press **⌘⇧G**, and paste that path. The full folder contains `cryoffear/maps/c_intro.bsp`. If Steam reports a missing license, check that Cry of Fear is in the signed-in account’s library.
+Steam prints the download location when it finishes. Use **Choose Folder**, press **⌘⇧G**, and paste that path. The complete download includes `cryoffear/maps/c_intro.bsp` and `cryoffear/scriptsettings.dat`. If Steam reports a missing license, check that Cry of Fear is in the signed-in account’s library.
 
 </details>
 
@@ -42,6 +42,12 @@ Move with **WASD**, look with the mouse, use **E** to interact and press **Tab**
 In Finder, press **⌘⇧G** and enter `~/Library/Application Support/Cry of Fear/`. Back up the entire `cryoffear/save` folder. To update, replace just the app in Applications. Older installations with **Cry of Fear Data** beside the app continue using that profile.
 
 </details>
+
+## What changed in 0.1.2
+
+The café computer now shows what you type. Press **Tab** to switch fields and **Return** to log in, or use the mouse. This update also fixes keypad and phone input, keeps newly collected codes in your notebook across saves, and preserves ending unlocks when you quit.
+
+**Updating from an earlier preview?** Quit the game and replace the app in Applications. Keep your Steam files and save folder. If an old save is missing a clue, try loading a save from before you collected it.
 
 ## Preview status
 

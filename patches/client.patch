@@ -1,3 +1,19 @@
+diff --git a/cl_dll/ammoinventory.cpp b/cl_dll/ammoinventory.cpp
+index c983df10b135b66b438b812fadb7cf4b34657f25..e9621326f44f9fbebc2e54bc6d45f035e70398dc 100644
+--- a/cl_dll/ammoinventory.cpp
++++ b/cl_dll/ammoinventory.cpp
+@@ -118,6 +118,11 @@ CAmmoInventory::CAmmoInventory() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ 	m_pCountLabel[6]->setBgColor( 0, 0, 0, 255 );
+ 	m_pCountLabel[6]->setFgColor( 255, 255, 255, 0 );
+ 
++	CSchemeManager *schemes = gViewPort->GetSchemeManager();
++	Font *countFont = schemes->getFont( schemes->getSchemeHandle( "inventory" ) );
++	for ( int slot = 1; slot <= MAX_AMMO_SLOTS; ++slot )
++		m_pCountLabel[slot]->setFont( countFont );
++
+ 	m_pSelectedImage = new CImageLabel( NULL, 31, 289 );
+ 	m_pSelectedImage->setVisible( true );
+ 	m_pSelectedImage->setParent( m_pInventory );
 diff --git a/cl_dll/blur.cpp b/cl_dll/blur.cpp
 index 6426f146279b02c5e2d94043e8f1bc9b469eddd3..f946453da33a1c2f1bbdcf387f948924f64cff9a 100644
 --- a/cl_dll/blur.cpp
@@ -55,6 +71,406 @@ index 6426f146279b02c5e2d94043e8f1bc9b469eddd3..f946453da33a1c2f1bbdcf387f948924
  
  		glDisable( GL_BLEND );
  	}
+diff --git a/cl_dll/client_port.cpp b/cl_dll/client_port.cpp
+index 04f9ae51e6c4152d2b63182e5b7bf4acbdf65af8..c909f9052dcbfd7d97c92d755b82d99fa2bf2808 100644
+--- a/cl_dll/client_port.cpp
++++ b/cl_dll/client_port.cpp
+@@ -63,18 +63,18 @@ int ClientKeyState( int vk )
+ 	return 0;
+ }
+ 
+-void ClientKeyEvent( int down, int keynum )
++int ClientKeyEvent( int down, int keynum )
+ {
+ 	char szCmd[64];
+ 	int vk = KeynumToVK( keynum );
+ 
+ 	if( vk < 0 || vk > 255 )
+-		return;
++		return -1;
+ 
+ 	down = down ? 1 : 0;
+ 
+ 	if( g_bCoFClientKeyDown[vk] == down )
+-		return;
++		return -1;
+ 
+ 	g_bCoFClientKeyDown[vk] = down;
+ 
+@@ -83,6 +83,11 @@ void ClientKeyEvent( int down, int keynum )
+ 		sprintf( szCmd, "cof_key %d %d", vk, down );
+ 		gEngfuncs.pfnServerCmd( szCmd );
+ 	}
++	if ( !down )
++		return -1;
++	if ( vk >= VKEY_NUMPAD0 && vk <= VKEY_NUMPAD9 )
++		return '0' + vk - VKEY_NUMPAD0;
++	return vk;
+ }
+ 
+ static void __CmdFunc_CoFTap( void )
+diff --git a/cl_dll/client_port.h b/cl_dll/client_port.h
+index 20960e465d4fd3ccd206fc65f8a9f7dfd3abe5dc..ac19cb160dfefcd68c1a63193a23272030337bd7 100644
+--- a/cl_dll/client_port.h
++++ b/cl_dll/client_port.h
+@@ -6,7 +6,7 @@
+ #include "../dlls/keys.h"
+ 
+ int ClientKeyState( int vk );
+-void ClientKeyEvent( int down, int keynum );
++int ClientKeyEvent( int down, int keynum );
+ 
+ #if defined(GetAsyncKeyState)
+ #undef GetAsyncKeyState
+diff --git a/cl_dll/computer.cpp b/cl_dll/computer.cpp
+index 9a4d954d2a389cc0565ff36ce7f7a3546d398a7e..09cb87061706fcc0ce26f3b0cc02f1eb59248fbf 100644
+--- a/cl_dll/computer.cpp
++++ b/cl_dll/computer.cpp
+@@ -4,7 +4,7 @@
+ #include <VGUI_TextEntry.h>
+ 
+ #include "hud.h"
+-#include "client_port.h"
++#include "keydefs.h"
+ #include "cl_util.h"
+ #include "parsemsg.h"
+ #include "event_api.h"
+@@ -21,6 +21,24 @@ static void ComputerEnableTextInput( bool enable )
+ 		gMobileEngfuncs->pfnEnableTextInput( enable ? 1 : 0 );
+ }
+ 
++class CComputerField : public TextEntry
++{
++public:
++	CComputerField( int y, Font *font ) : TextEntry( "", 160, y, 239, 16 )
++	{
++		setFont( font );
++	}
++
++	void doInsertChar( char ch ) override
++	{
++		char value[25];
++		getText( 0, value, sizeof( value ) );
++		if ( strlen( value ) < 24 && ( ( ch >= 'a' && ch <= 'z' ) ||
++			( ch >= 'A' && ch <= 'Z' ) || ( ch >= '0' && ch <= '9' ) ) )
++			TextEntry::doInsertChar( ch );
++	}
++};
++
+ class CComputerFieldSignal : public InputSignal
+ {
+ public:
+@@ -49,7 +67,15 @@ public:
+ 	virtual void keyPressed( KeyCode, Panel * ) {}
+ 	virtual void keyTyped( KeyCode code, Panel * )
+ 	{
+-		if( code == KEY_ENTER )
++		if ( !m_pPanel->isVisible() || m_pPanel->m_iLoggedOn )
++			return;
++
++		if ( code == KEY_TAB )
++		{
++			TextEntry *next = m_pField == m_pPanel->m_pUser ? m_pPanel->m_pPassword : m_pPanel->m_pUser;
++			next->requestFocus();
++		}
++		else if ( code == KEY_ENTER || code == KEY_PAD_ENTER )
+ 			m_pPanel->ActionSignal( 1 );
+ 	}
+ 	virtual void keyReleased( KeyCode, Panel * ) {}
+@@ -64,7 +90,6 @@ CComputer::CComputer() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ {
+ 	int wide, tall;
+ 	int x, y;
+-	int r, g, b, a;
+ 	Panel *pPanel;
+ 	CommandButton *pButton;
+ 
+@@ -117,29 +142,19 @@ CComputer::CComputer() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ 	pButton->addActionSignal( new CComputerHandler_Command( this, 2 ) );
+ 
+ 	CSchemeManager *pSchemes = gViewPort->GetSchemeManager();
+-	SchemeHandle_t hTitleScheme = pSchemes->getSchemeHandle( "Title Font" );
++	Font *font = pSchemes->getFont( pSchemes->getSchemeHandle( "pager" ) );
+ 
+-	m_pUser = new TextEntry( "", 160, 204, 239, 16 );
+-	m_pUser->setVisible( true );
++	m_pUser = new CComputerField( 204, font );
+ 	m_pUser->setParent( m_pScreen );
+-	pSchemes->getFgColor( hTitleScheme, r, g, b, a );
+-	m_pUser->setFgColor( r, g, b, a );
+-	m_pUser->setFgColor( Scheme::sc_primary1 );
+-	pSchemes->getBgColor( hTitleScheme, r, g, b, a );
+-	m_pUser->setBgColor( r, g, b, a );
+ 	m_pUser->addInputSignal( new CComputerFieldSignal( this, m_pUser ) );
+ 
+-	m_pPassword = new TextEntry( "", 160, 231, 239, 16 );
+-	m_pPassword->setVisible( true );
++	m_pPassword = new CComputerField( 231, font );
+ 	m_pPassword->setParent( m_pScreen );
+-	pSchemes->getFgColor( hTitleScheme, r, g, b, a );
+-	m_pPassword->setFgColor( r, g, b, a );
+-	m_pPassword->setFgColor( Scheme::sc_primary1 );
+-	pSchemes->getBgColor( hTitleScheme, r, g, b, a );
+-	m_pPassword->setBgColor( r, g, b, a );
+ 	m_pPassword->addInputSignal( new CComputerFieldSignal( this, m_pPassword ) );
+ 
+ 	m_pText = new TextPanel( "", 194, 162, 211, 152 );
++	m_pText->setFont( font );
++	m_pText->setPaintBackgroundEnabled( false );
+ 	m_pText->setParent( m_pScreen );
+ 	m_pText->setVisible( false );
+ 
+@@ -150,9 +165,10 @@ CComputer::CComputer() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ 
+ void CComputer::ActionSignal( int cmd )
+ {
+-	char szUser[256];
+-	char szPassword[256];
+-	char szCommand[128];
++	char szUser[25], szPassword[25], szCommand[80];
++
++	if ( !isVisible() )
++		return;
+ 
+ 	switch ( cmd )
+ 	{
+@@ -165,9 +181,14 @@ void CComputer::ActionSignal( int cmd )
+ 			gViewPort->UpdateCursorState();
+ 			return;
+ 		}
+-		m_pUser->getText( 0, szUser, 256 );
+-		m_pPassword->getText( 0, szPassword, 256 );
+-		sprintf( szCommand, "computercheck %s %s", szUser, szPassword );
++		m_pUser->getText( 0, szUser, sizeof( szUser ) );
++		m_pPassword->getText( 0, szPassword, sizeof( szPassword ) );
++		if ( !szUser[0] || !szPassword[0] )
++		{
++			( !szUser[0] ? m_pUser : m_pPassword )->requestFocus();
++			return;
++		}
++		snprintf( szCommand, sizeof( szCommand ), "computercheck %s %s", szUser, szPassword );
+ 		gEngfuncs.pfnServerCmd( szCommand );
+ 		break;
+ 	case 2:
+@@ -182,9 +203,9 @@ void CComputer::ActionSignal( int cmd )
+ 
+ void CComputer::Initialize()
+ {
+-	setVisible( false );
+ 	m_iLoggedOn = 0;
+-	m_flNextKeyTime = gEngfuncs.GetClientTime();
++	m_iUserLength = m_iPasswordLength = 0;
++	Panel::setVisible( false );
+ }
+ 
+ int CComputer::KeyInput( int down, int keynum, const char *pszCurrentBinding )
+@@ -192,65 +213,69 @@ int CComputer::KeyInput( int down, int keynum, const char *pszCurrentBinding )
+ 	if ( pszCurrentBinding && !strcmp( pszCurrentBinding, "toggleconsole" ) )
+ 		return 1;
+ 
++	if ( down && ( keynum == K_ESCAPE || ( m_iLoggedOn && ( keynum == K_ENTER || keynum == K_KP_ENTER ) ) ) )
++		ActionSignal( 2 );
++
+ 	return 0;
+ }
+ 
+ int MsgComputer( const char *pszName, int iSize, void *pbuf )
+ {
+-	char szText[512];
+-
+ 	BEGIN_READ( pbuf, iSize );
+ 
+-	if ( gViewPort && gViewPort->m_pComputer )
+-	{
+-		if ( !gViewPort->m_pComputer->isVisible() )
+-		{
+-			gViewPort->m_pComputer->setVisible( true );
+-			gViewPort->UpdateCursorState();
+-		}
+-
+-		gViewPort->UpdateCursorState();
+-
+-		gViewPort->m_pComputer->m_iLoggedOn = READ_BYTE();
+-		int iWrongUser = READ_BYTE();
+-		int iWrongPassword = READ_BYTE();
+-		int iSilent = READ_BYTE();
+-
+-		sprintf( szText, "Jill - %s! - David\n", READ_STRING() );
+-		gViewPort->m_pComputer->m_pText->setText( szText );
+-		gViewPort->m_pComputer->m_pText->setFgColor( 0, 0, 0, 0 );
++	if ( !gViewPort || !gViewPort->m_pComputer )
++		return 1;
+ 
+-		if ( gViewPort->m_pComputer->m_iLoggedOn )
++	CComputer *panel = gViewPort->m_pComputer;
++	panel->m_iLoggedOn = READ_BYTE();
++	int wrongUser = READ_BYTE();
++	int wrongPassword = READ_BYTE();
++	int silent = READ_BYTE();
++	const char *number = READ_STRING();
++	const bool loggedOn = panel->m_iLoggedOn != 0;
++	const bool denied = wrongUser || wrongPassword;
++	const bool opening = !panel->isVisible();
++	if ( opening )
++		panel->setVisible( true );
++
++	gViewPort->UpdateCursorState();
++	panel->m_pUser->setVisible( !loggedOn );
++	panel->m_pPassword->setVisible( !loggedOn );
++	panel->m_pText->setVisible( loggedOn || denied );
++	panel->m_pText->setFgColor( 0, 0, 0, 0 );
++	cl_entity_t *player = gEngfuncs.GetLocalPlayer();
++
++	if ( loggedOn )
++	{
++		char message[64];
++		snprintf( message, sizeof( message ), "Jill - %s! - David\n", number );
++		panel->m_pText->setPos( 194, 162 );
++		panel->m_pText->setSize( 211, 152 );
++		panel->m_pText->setText( message );
++		panel->m_pScreen->setImage( vgui_LoadTGA( "gfx/vgui/puzzle/computer/computer_loggedon.tga" ) );
++		gViewPort->requestFocus();
++		ComputerEnableTextInput( false );
++		if ( player && !silent )
++			gEngfuncs.pEventAPI->EV_PlaySound( -1, player->curstate.origin, CHAN_AUTO, "buttons/computer_logon.wav", 0.7, 0.8, 0, PITCH_NORM );
++	}
++	else
++	{
++		panel->m_pScreen->setImage( panel->m_pScreenImage );
++		if ( denied )
+ 		{
+-			gViewPort->m_pComputer->m_pScreen->setImage( vgui_LoadTGA( "gfx/vgui/puzzle/computer/computer_loggedon.tga" ) );
+-			gViewPort->m_pComputer->m_pUser->setVisible( false );
+-			gViewPort->m_pComputer->m_pPassword->setVisible( false );
+-
+-			cl_entity_t *pPlayer = gEngfuncs.GetLocalPlayer();
+-			gViewPort->m_pComputer->m_pText->setVisible( true );
+-			ComputerEnableTextInput( false );
+-
+-			if ( pPlayer && !iSilent )
+-				gEngfuncs.pEventAPI->EV_PlaySound( -1, pPlayer->curstate.origin, CHAN_AUTO, "buttons/computer_logon.wav", 0.7, 0.8, 0, PITCH_NORM );
++			panel->m_pText->setPos( 160, 289 );
++			panel->m_pText->setSize( 239, 17 );
++			panel->m_pText->setText( "Invalid username or password!" );
++			if ( player )
++				gEngfuncs.pEventAPI->EV_PlaySound( -1, player->curstate.origin, CHAN_AUTO, "buttons/computer_deny.wav", 0.7, 0.8, 0, PITCH_NORM );
+ 		}
+-		else
++		if ( opening || denied )
+ 		{
+-			gViewPort->m_pComputer->m_pScreen->setImage( vgui_LoadTGA( "gfx/vgui/puzzle/computer/computer_logon.tga" ) );
+-			gViewPort->m_pComputer->m_pUser->setVisible( true );
+-			gViewPort->m_pComputer->m_pPassword->setVisible( true );
+-
+-			cl_entity_t *pPlayer = gEngfuncs.GetLocalPlayer();
+-			if ( pPlayer && ( iWrongUser || iWrongPassword ) )
+-				gEngfuncs.pEventAPI->EV_PlaySound( -1, pPlayer->curstate.origin, CHAN_AUTO, "buttons/computer_deny.wav", 0.7, 0.8, 0, PITCH_NORM );
+-
+-			gViewPort->m_pComputer->m_pText->setVisible( false );
+-
+-			if ( iWrongUser || iWrongPassword )
+-			{
+-				gViewPort->m_pComputer->m_pUser->setText( "Invalid username or password!", 29 );
+-				gViewPort->m_pComputer->m_pPassword->setText( "Invalid password or password!", 29 );
+-			}
++			panel->m_pUser->setText( "", 0 );
++			panel->m_pPassword->setText( "", 0 );
++			panel->m_pUser->requestFocus();
+ 		}
++		ComputerEnableTextInput( true );
+ 	}
+ 
+ 	return 1;
+@@ -263,42 +288,10 @@ void VGUI_ComputerInit()
+ 
+ void CComputer::setVisible( bool state )
+ {
+-	if ( state )
+-	{
+-		m_flNextKeyTime = gEngfuncs.GetClientTime();
+-		m_pUser->setText( "Enter a username...", 19 );
+-		m_pPassword->setText( "Enter a password...", 19 );
+-
+-		if ( m_iLoggedOn )
+-		{
+-			m_pUser->setVisible( false );
+-			m_pPassword->setVisible( false );
+-		}
+-		else
+-		{
+-			m_pUser->setVisible( true );
+-			m_pPassword->setVisible( true );
+-		}
+-	}
+-	else
++	if ( !state && isVisible() )
+ 	{
+-		m_pUser->setText( "Enter a username...", 19 );
+-		m_pPassword->setText( "Enter a password...", 19 );
+-
+-		if ( m_iLoggedOn )
+-		{
+-			m_pUser->setVisible( false );
+-			m_pPassword->setVisible( false );
+-		}
+-		else
+-		{
+-			m_pUser->setVisible( true );
+-			m_pPassword->setVisible( true );
+-		}
+-
+-		if( isVisible() )
+-			ComputerEnableTextInput( false );
+-
++		gViewPort->requestFocus();
++		ComputerEnableTextInput( false );
+ 		gEngfuncs.pfnServerCmd( "stopcomputer" );
+ 	}
+ 
+@@ -315,43 +308,6 @@ void CComputer::solve()
+ 		m_pUser->getText( 0, szUser, 256 );
+ 		m_pPassword->getText( 0, szPassword, 256 );
+ 
+-		if ( ( GetAsyncKeyState( VK_RETURN ) & 0x8000 ) && gEngfuncs.GetClientTime() > m_flNextKeyTime )
+-		{
+-			char szUser2[256];
+-			char szPassword2[256];
+-			char szCommand[128];
+-
+-			m_flNextKeyTime = gEngfuncs.GetClientTime() + 1;
+-			m_pUser->getText( 0, szUser2, 256 );
+-			m_pPassword->getText( 0, szPassword2, 256 );
+-			sprintf( szCommand, "computercheck %s %s", szUser2, szPassword2 );
+-			gEngfuncs.pfnServerCmd( szCommand );
+-		}
+-
+-		if ( m_pUser->hasFocus() )
+-		{
+-			if ( !strcmp( szUser, "Enter a username..." ) )
+-				m_pUser->setText( "", 0 );
+-
+-			if ( ( GetAsyncKeyState( VK_TAB ) & 0x8000 ) && gEngfuncs.GetClientTime() > m_flNextKeyTime )
+-			{
+-				m_flNextKeyTime = gEngfuncs.GetClientTime() + 1;
+-				m_pPassword->requestFocus();
+-			}
+-		}
+-
+-		if ( m_pPassword->hasFocus() )
+-		{
+-			if ( !strcmp( szPassword, "Enter a password..." ) )
+-				m_pPassword->setText( "", 0 );
+-
+-			if ( ( GetAsyncKeyState( VK_TAB ) & 0x8000 ) && gEngfuncs.GetClientTime() > m_flNextKeyTime )
+-			{
+-				m_flNextKeyTime = gEngfuncs.GetClientTime() + 1;
+-				m_pUser->requestFocus();
+-			}
+-		}
+-
+ 		cl_entity_t *pPlayer = gEngfuncs.GetLocalPlayer();
+ 		int iPitch = PITCH_NORM - gEngfuncs.pfnRandomLong( -2, 2 );
+ 
 diff --git a/cl_dll/credits.cpp b/cl_dll/credits.cpp
 index 8a74f0301fa1f437e5d9b5f862f71055676e9f29..b10c2460dd04b1a879db5631528c5a591c0448cd 100644
 --- a/cl_dll/credits.cpp
@@ -586,8 +1002,21 @@ index e32f12ea1dec229f524a488f7777eda2ca776bc5..d00fcb1e0a929bbfe67311548959086f
  	std::string line;
  	std::vector<std::string> tokens;
  
+diff --git a/cl_dll/hud.h b/cl_dll/hud.h
+index 9a46ee0be967d9b839aaba1c95cecf5800dcfa03..45071da56eafeb3b0396cbd94be52901cc5ba420 100644
+--- a/cl_dll/hud.h
++++ b/cl_dll/hud.h
+@@ -774,7 +774,7 @@ public:
+ 		char	szText1[48];
+ 		char	szText2[64];
+ 		char	szText3[48];
+-	} m_Notes[16];
++	} m_Notes[17];
+ 
+ 	Vector	m_vecIronSightOfs;
+ 	Vector	m_vecIronSightOfs2;
 diff --git a/cl_dll/hud_msg.cpp b/cl_dll/hud_msg.cpp
-index 44b2b419c7df59d2d81c4521a8cb3cc0165fc923..e0c04840fee428cfcbf3df5a03f84d1266f045c6 100644
+index 44b2b419c7df59d2d81c4521a8cb3cc0165fc923..48d3786c4e41b95ae1a55454336e036709920741 100644
 --- a/cl_dll/hud_msg.cpp
 +++ b/cl_dll/hud_msg.cpp
 @@ -678,7 +678,8 @@ int CHud :: MsgFunc_PlayMP3( const char *pszName, int iSize, void *pbuf ) //AJH
@@ -618,6 +1047,86 @@ index 44b2b419c7df59d2d81c4521a8cb3cc0165fc923..e0c04840fee428cfcbf3df5a03f84d12
  	}
  	else
  	{
+@@ -966,8 +964,11 @@ int CHud :: MsgFunc_Ripple( const char *pszName, int iSize, void *pbuf )
+ // copy at most the field size so android's fortify check does not abort
+ static void FieldCopy( char *dst, size_t size, const char *src )
+ {
+-	size_t len = strlen( src ) + 1;
+-	memcpy( dst, src, len < size ? len : size );
++	if ( size )
++	{
++		strncpy( dst, src, size - 1 );
++		dst[size - 1] = 0;
++	}
+ }
+ 
+ int CHud :: MsgFunc_AddNote( const char *pszName, int iSize, void *pbuf )
+@@ -977,7 +978,7 @@ int CHud :: MsgFunc_AddNote( const char *pszName, int iSize, void *pbuf )
+ 	char szDigit2[128];
+ 	char szDigit3[128];
+ 	char szDigit4[128];
+-	int iDigit[32];
++	int iDigit[4];
+ 
+ 	BEGIN_READ( pbuf, iSize );
+ 
+@@ -986,13 +987,15 @@ int CHud :: MsgFunc_AddNote( const char *pszName, int iSize, void *pbuf )
+ 	int iCode = READ_SHORT();
+ 	int iCodeSource = READ_BYTE();
+ 
+-	if ( iNote < 1 || iNote > 16 )
++	if ( iNote < 1 || iNote > MAX_DOCUMENTS || !gViewPort || !gViewPort->m_pDocuments )
+ 		return 1;
+ 
+-	if ( iHidden && gViewPort && gViewPort->m_pDocuments )
+-		gViewPort->m_pDocuments->m_iHidden[iNote] = 1;
+-	else
+-		gViewPort->m_pDocuments->m_iHidden[iNote] = 0;
++	CDocuments *docs = gViewPort->m_pDocuments;
++	docs->m_iHidden[iNote] = iHidden;
++	docs->m_pCodeDigit1[iNote]->setVisible( false );
++	docs->m_pCodeDigit2[iNote]->setVisible( false );
++	docs->m_pCodeDigit3[iNote]->setVisible( false );
++	docs->m_pCodeDigit4[iNote]->setVisible( false );
+ 
+ 	FieldCopy( m_Notes[iNote].szLine[4], sizeof( m_Notes[iNote].szLine[4] ), READ_STRING() );
+ 	FieldCopy( m_Notes[iNote].szLine[5], sizeof( m_Notes[iNote].szLine[5] ), READ_STRING() );
+@@ -1006,7 +1009,7 @@ int CHud :: MsgFunc_AddNote( const char *pszName, int iSize, void *pbuf )
+ 	FieldCopy( m_Notes[iNote].szText2, sizeof( m_Notes[iNote].szText2 ), READ_STRING() );
+ 	FieldCopy( m_Notes[iNote].szText3, sizeof( m_Notes[iNote].szText3 ), READ_STRING() );
+ 
+-	if ( iCode && iCodeSource )
++	if ( iCode >= 1000 && iCode <= 9999 && iCodeSource >= 1 && iCodeSource <= 4 )
+ 	{
+ 		if ( !gViewPort )
+ 			return 1;
+@@ -1062,7 +1065,7 @@ int CHud :: MsgFunc_AddNote( const char *pszName, int iSize, void *pbuf )
+ 			int x, y;
+ 			int noteWide, noteTall;
+ 			int digitWide, digitTall;
+-			gViewPort->m_pDocuments->m_pCodeDigit1[iNote]->getPos( x, y );
++			docs->m_pNote[iNote]->getPos( x, y );
+ 			gViewPort->m_pDocuments->m_pNote[iNote]->getSize( noteWide, noteTall );
+ 			gViewPort->m_pDocuments->m_pCodeDigit1[iNote]->getSize( digitWide, digitTall );
+ 
+@@ -1077,12 +1080,12 @@ int CHud :: MsgFunc_AddNote( const char *pszName, int iSize, void *pbuf )
+ 			gViewPort->m_pDocuments->m_pCodeDigit4[iNote]->setVisible( true );
+ 		}
+ 	}
++	else if ( !iHidden && m_Notes[iNote].szText3[0] )
++		docs->m_pNote[iNote]->setImage( vgui_LoadTGA( m_Notes[iNote].szText3 ) );
++	else
++		docs->m_pNote[iNote]->setImage( docs->m_pHiddenNoteImage[iNote] );
+ 
+-	if ( gViewPort && gViewPort->m_pDocuments && !iHidden )
+-	{
+-		gViewPort->m_pDocuments->m_pNote[iNote]->setImage( vgui_LoadTGA( m_Notes[iNote].szText3 ) );
+-		gViewPort->m_pDocuments->m_pNote[iNote]->setVisible( true );
+-	}
++	docs->m_pNote[iNote]->setVisible( m_Notes[iNote].szLine[4][0] != 0 );
+ 
+ 	return 1;
+ }
 diff --git a/cl_dll/hudcontrol.cpp b/cl_dll/hudcontrol.cpp
 index 322d2445f53cf4b8ef8230d8a444628941b6be1c..6b0ec3e8c29809f866b71f60d47b5d7bd39a5e6a 100644
 --- a/cl_dll/hudcontrol.cpp
@@ -638,9 +1147,22 @@ index 322d2445f53cf4b8ef8230d8a444628941b6be1c..6b0ec3e8c29809f866b71f60d47b5d7b
  
  	RenderMessages();
 diff --git a/cl_dll/input.cpp b/cl_dll/input.cpp
-index 58f0f6dd2213a73e8fd5a89a3424541ef388dac8..3c5fccce80d18bdf5b9153b40fdc1d074bb132be 100644
+index 58f0f6dd2213a73e8fd5a89a3424541ef388dac8..e00191b0505692dd9d2673952231f5bf6217ac17 100644
 --- a/cl_dll/input.cpp
 +++ b/cl_dll/input.cpp
+@@ -469,10 +469,10 @@ Return 1 to allow engine to process the key, otherwise, act on it as needed
+ */
+ int DLLEXPORT HUD_Key_Event( int down, int keynum, const char *pszCurrentBinding )
+ {
+-	ClientKeyEvent( down, keynum );
++	int pressed = ClientKeyEvent( down, keynum );
+ 
+ 	if (gViewPort)
+-		return gViewPort->KeyInput(down, keynum, pszCurrentBinding);
++		return gViewPort->KeyInput(down, keynum, pszCurrentBinding, pressed);
+ 	
+ 	return 1;
+ }
 @@ -1636,7 +1636,8 @@ void InitInput (void)
  	if ( !gEngfuncs.CheckParm( "-no3dmenu", NULL ) )
  	{
@@ -681,6 +1203,18 @@ index 22217535f4fcfd56718eb13050ba29a798794cb8..64fa27379b15a494b7f5d52588cf8c62
  		gEngfuncs.pEventAPI->EV_StopSound( player->index, CHAN_STATIC, sound->m_szSample );
  		gEngfuncs.pEventAPI->EV_PlaySound( player->index, player->origin, CHAN_STATIC, sound->m_szSample, VOL_NORM, ATTN_NONE, 0, PITCH_NORM );
  		sound->m_flNextLoop = now + sound->m_flLoopLength;
+diff --git a/cl_dll/keypad.cpp b/cl_dll/keypad.cpp
+index c822df309bf13ce0e9b9e587bdcc192ed8eed439..ec41e4bc6b06bbf23db691978d13bc76a98f2962 100644
+--- a/cl_dll/keypad.cpp
++++ b/cl_dll/keypad.cpp
+@@ -319,6 +319,7 @@ int MsgKeypad( const char *pszName, int iSize, void *pbuf )
+ 
+ 		if ( !gViewPort->m_pKeypad->isVisible() && iOn )
+ 		{
++			gViewPort->m_pKeypad->m_szCode[0] = 0;
+ 			gViewPort->m_pKeypad->setVisible( true );
+ 			gViewPort->UpdateCursorState();
+ 		}
 diff --git a/cl_dll/mp3.cpp b/cl_dll/mp3.cpp
 index 05940b3933efc1897fd50d8d3d2676303b9cebbe..071920bd98788ccdc495b16922044af6fecbc188 100644
 --- a/cl_dll/mp3.cpp
@@ -1084,6 +1618,35 @@ index f50df0caa8e9d2532bd6e6d5beef2cbd48b14dc3..57bc0a6bc852c3ffeac900a76a0ce7be
  	std::string line;
  	std::string strUnused;
  
+diff --git a/cl_dll/phone.cpp b/cl_dll/phone.cpp
+index 1571c96441c5870e10f551535dbd82806ad3e86d..6dcf0c6caa5d13eb9f059dccba0ef791ae221415 100644
+--- a/cl_dll/phone.cpp
++++ b/cl_dll/phone.cpp
+@@ -38,7 +38,7 @@ CPhone::CPhone() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ 	m_pBackground->setVisible( true );
+ 
+ 	CSchemeManager *pSchemes = gViewPort->GetSchemeManager();
+-	SchemeHandle_t hTitleScheme = pSchemes->getSchemeHandle( "Title Font" );
++	SchemeHandle_t hNumberScheme = pSchemes->getSchemeHandle( "pager" );
+ 
+ 	x = ScreenWidth / 2 - 131;
+ 	y = ScreenHeight / 2 - 281;
+@@ -99,6 +99,7 @@ CPhone::CPhone() : Panel( 0, 0, ScreenWidth, ScreenHeight )
+ 	pButton->addActionSignal( new CPhoneHandler_Command( this, 11 ) );
+ 
+ 	m_pNumberLabel = new Label( "", 65, 84, 131, 20 );
++	m_pNumberLabel->setFont( pSchemes->getFont( hNumberScheme ) );
+ 	m_pNumberLabel->setVisible( true );
+ 	m_pNumberLabel->setParent( m_pPhone );
+ 	m_pNumberLabel->setFgColor( 255, 255, 255, 0 );
+@@ -230,6 +231,7 @@ int MsgPhone( const char *pszName, int iSize, void *pbuf )
+ 
+ 		if ( !gViewPort->m_pPhone->isVisible() && iOn )
+ 		{
++			gViewPort->m_pPhone->Clear();
+ 			gViewPort->m_pPhone->setVisible( true );
+ 			gViewPort->UpdateCursorState();
+ 		}
 diff --git a/cl_dll/saveload.cpp b/cl_dll/saveload.cpp
 index 4db705f985970e593afafe3c740d478853b328d7..0302715866574f8a8b16b60f62eb69542af430f6 100644
 --- a/cl_dll/saveload.cpp
@@ -1364,6 +1927,94 @@ index 22de127dfc392f5d68bb3b9813ca1b3d43b0d4b9..fa3f0077db75a2ceb1aaf83ba137ddb0
  	while(pFontData == NULL && resArrayIndex >= 0)
  	{
  		sprintf(fontFilename, "gfx/vgui/fonts/%d_%s.tga", resArray[resArrayIndex], schemeName);
+diff --git a/cl_dll/vgui_TeamFortressViewport.cpp b/cl_dll/vgui_TeamFortressViewport.cpp
+index 15f1c887f5dd75c1033b64973b79cd858f22744d..e3729e85bbff039906abec2c4065cb27cca22809 100644
+--- a/cl_dll/vgui_TeamFortressViewport.cpp
++++ b/cl_dll/vgui_TeamFortressViewport.cpp
+@@ -2633,7 +2633,7 @@ bool TeamFortressViewport::SlotInput( int iSlot )
+ }
+ 
+ // Direct Key Input
+-int	TeamFortressViewport::KeyInput( int down, int keynum, const char *pszCurrentBinding )
++int	TeamFortressViewport::KeyInput( int down, int keynum, const char *pszCurrentBinding, int pressed )
+ {
+ 	// buz
+ 	if (m_pParanoiaText && m_pParanoiaText->isVisible())
+@@ -2655,7 +2655,30 @@ int	TeamFortressViewport::KeyInput( int down, int keynum, const char *pszCurrent
+ 		return m_pPuzzleBar->KeyInput(down, keynum, pszCurrentBinding);
+ 
+ 	if (m_pKeypad && m_pKeypad->isVisible())
++	{
++		if ( pressed >= '1' && pressed <= '9' )
++			m_pKeypad->EnterKey( pressed - '0' );
++		else if ( pressed == K_ESCAPE )
++			m_pKeypad->ActionSignal( 1 );
+ 		return m_pKeypad->KeyInput(down, keynum, pszCurrentBinding);
++	}
++
++	if ( m_pTelephone && m_pTelephone->isVisible() )
++	{
++		if ( pressed >= '0' && pressed <= '9' )
++			m_pTelephone->AddDigit( pressed - '0' );
++		else if ( pressed == K_ENTER )
++			m_pTelephone->Dial();
++		else if ( pressed == K_ESCAPE )
++			m_pTelephone->ActionSignal( 12 );
++		return 0;
++	}
++
++	if ( m_pPadlock && m_pPadlock->isVisible() && pressed == K_ESCAPE )
++	{
++		m_pPadlock->ActionSignal( 5 );
++		return 0;
++	}
+ 
+ 	if (m_pNoteDocument && m_pNoteDocument->isVisible())
+ 		return m_pNoteDocument->KeyInput(down, keynum, pszCurrentBinding);
+@@ -2667,19 +2690,20 @@ int	TeamFortressViewport::KeyInput( int down, int keynum, const char *pszCurrent
+ 			ShowVGUIMenu( MENU_TEAM );
+ 	}
+ 
+-	if ( m_pPhone && m_pPhone->isVisible() && gEngfuncs.GetClientTime() > m_flKeyInputTime )
++	if ( m_pPhone && m_pPhone->isVisible() )
+ 	{
+-		m_flKeyInputTime = gEngfuncs.GetClientTime() + 0.2;
+-
+-		if ( keynum >= '0' && keynum <= '9' )
+-			m_pPhone->AddDigit( keynum - '0' );
+-
+-		if ( keynum == K_ENTER )
++		if ( pressed >= '0' && pressed <= '9' )
++			m_pPhone->AddDigit( pressed - '0' );
++		else if ( pressed == K_ENTER )
+ 			m_pPhone->PhoneDial();
+-	}
+-
+-	if (m_pPhone && m_pPhone->isVisible())
++		else if ( pressed == K_ESCAPE )
++		{
++			m_pPhone->Clear();
++			m_pPhone->setVisible( false );
++			UpdateCursorState();
++		}
+ 		return m_pPhone->KeyInput(down, keynum, pszCurrentBinding);
++	}
+ 
+ 	// Open Text Window?
+ 	if (m_pCurrentMenu && gEngfuncs.Con_IsVisible() == false)
+diff --git a/cl_dll/vgui_TeamFortressViewport.h b/cl_dll/vgui_TeamFortressViewport.h
+index b9ef62c6bca23067327cb2e0c4aba63ed466556d..2e44254fe683fc3bc4ba98083087645a4e1fe3c9 100644
+--- a/cl_dll/vgui_TeamFortressViewport.h
++++ b/cl_dll/vgui_TeamFortressViewport.h
+@@ -537,7 +537,7 @@ public:
+ 	void UpdateHighlights( void );
+ //	void UpdateSpectatorPanel( void );
+ 
+-	int	 KeyInput( int down, int keynum, const char *pszCurrentBinding );
++	int	 KeyInput( int down, int keynum, const char *pszCurrentBinding, int pressed );
+ 	void InputPlayerSpecial( void );
+ 	void GetAllPlayersInfo( void );
+ 	void DeathMsg( int killer, int victim );
 diff --git a/cl_dll/wavfix.cpp b/cl_dll/wavfix.cpp
 index 9259774ec517de96ab87fd25161a39f95baa2baa..00564c5cc9db0c479e6249006663221ff73396c4 100644
 --- a/cl_dll/wavfix.cpp
@@ -1532,8 +2183,21 @@ index c02ef8e9732f7fe692b4ad4bccbac9f695701aa1..8c4b979c40b6036e14b5c04f8a41ed44
  			return index + 1;
  		}
  	}
+diff --git a/dlls/client.cpp b/dlls/client.cpp
+index d00d42bae82df811552f9a3df881317ff714685f..7d9578a8521768abdbb7fab78e3d923cb63101fc 100644
+--- a/dlls/client.cpp
++++ b/dlls/client.cpp
+@@ -2146,7 +2146,7 @@ void ClientCommand( edict_t *pEntity )
+ 					strcpy( pPlayer->documentsstruct[i].note1, "nerds" );
+ 					strcpy( pPlayer->documentsstruct[i].page1, "nerds" );
+ 					strcpy( pPlayer->documentsstruct[i].turnsound, "nerds" );
+-					strcpy( pPlayer->documentsstruct[i].title, "nerds" );
++					safe_snprintf( pPlayer->documentsstruct[i].title, sizeof( pPlayer->documentsstruct[i].title ), "code:%d:%d", 3, pPlayer->m_iKeypadNumber );
+ 					strcpy( pPlayer->documentsstruct[i].label, "nerds" );
+ 
+ 					MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pPlayer->pev );
 diff --git a/dlls/effects.cpp b/dlls/effects.cpp
-index 5f8141492cefe12bd3463a3cd82b558eedcc9fbb..23617b3af81c30be4eb34b909d03aa00ea479ea5 100644
+index 5f8141492cefe12bd3463a3cd82b558eedcc9fbb..06eeceb67d1b0118691a03e0e5f779d49af2c87d 100644
 --- a/dlls/effects.cpp
 +++ b/dlls/effects.cpp
 @@ -2298,6 +2298,24 @@ void CEnvModel::Think( void )
@@ -1607,6 +2271,15 @@ index 5f8141492cefe12bd3463a3cd82b558eedcc9fbb..23617b3af81c30be4eb34b909d03aa00
  		return;
  
  	CBasePlayer *pPlayer = GetClassPtr( (CBasePlayer *)pActivator->pev );
+@@ -7938,7 +7973,7 @@ void CCofComputer::ComputerCheck( CBaseEntity *pUser, char *username, char *pass
+ 							strcpy( pPlayer->documentsstruct[i].note1, "nerds" );
+ 							strcpy( pPlayer->documentsstruct[i].page1, "nerds" );
+ 							strcpy( pPlayer->documentsstruct[i].turnsound, "nerds" );
+-							strcpy( pPlayer->documentsstruct[i].title, "nerds" );
++							safe_snprintf( pPlayer->documentsstruct[i].title, sizeof( pPlayer->documentsstruct[i].title ), "code:%d:%d", 1, atoi( szNumber ) );
+ 							strcpy( pPlayer->documentsstruct[i].label, "nerds" );
+ 
+ 							MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pPlayer->pev );
 @@ -8486,7 +8521,7 @@ LINK_ENTITY_TO_CLASS( cof_leveltrigger, CCofLevelTrigger );
  
  TYPEDESCRIPTION	CCofLevelTrigger::m_SaveData[] =
@@ -1616,6 +2289,15 @@ index 5f8141492cefe12bd3463a3cd82b558eedcc9fbb..23617b3af81c30be4eb34b909d03aa00
  };
  
  IMPLEMENT_SAVERESTORE( CCofLevelTrigger, CBaseEntity );
+@@ -10246,7 +10281,7 @@ void CCofCodeNote::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE
+ 					strcpy( pPlayer->documentsstruct[i].note1, "nerds" );
+ 					strcpy( pPlayer->documentsstruct[i].page1, "nerds" );
+ 					strcpy( pPlayer->documentsstruct[i].turnsound, "nerds" );
+-					strcpy( pPlayer->documentsstruct[i].title, "nerds" );
++					safe_snprintf( pPlayer->documentsstruct[i].title, sizeof( pPlayer->documentsstruct[i].title ), "code:%d:%d", pev->iuser1, pPlayer->m_iKeypadNumber );
+ 					strcpy( pPlayer->documentsstruct[i].label, "nerds" );
+ 
+ 					MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pPlayer->pev );
 @@ -10317,9 +10352,20 @@ public:
  
  LINK_ENTITY_TO_CLASS( cof_monster_random_spawn, CCofMonsterRandomSpawn );
@@ -1711,7 +2393,7 @@ index d8d39256baa8475c42d9148ccf242eab10210e33..dbb903528a837d00f65e18844236c759
  
  TYPEDESCRIPTION	CFuncTrackTrain::m_SaveData[] = 
 diff --git a/dlls/player.cpp b/dlls/player.cpp
-index 14cb100b4a73f7015096c59de809d1906173776c..cb9027f9781ecdfaa2eb689122f206459e1dc4cd 100644
+index 14cb100b4a73f7015096c59de809d1906173776c..8cd5753b11c684757f063617e972758beb715078 100644
 --- a/dlls/player.cpp
 +++ b/dlls/player.cpp
 @@ -1,3 +1,4 @@
@@ -1728,7 +2410,68 @@ index 14cb100b4a73f7015096c59de809d1906173776c..cb9027f9781ecdfaa2eb689122f20645
  	DEFINE_FIELD( CBasePlayer, m_bUsedVanNumber, FIELD_BOOLEAN ),
  };
  
-@@ -14393,7 +14394,7 @@ void CBasePlayer::AddDocument( CCoFDocument *pDocument )
+@@ -9003,11 +9004,23 @@ void CBasePlayer :: UpdateClientData( void )
+ 
+ 		for ( int i = 1; i <= 16; i++ )
+ 		{
++			const documents &note = documentsstruct[i];
++			const bool isCode = !strcmp( note.note1, "nerds" ) && !strcmp( note.page1, "nerds" );
++			int source = 0, code = 0;
++			if ( isCode && sscanf( note.title, "code:%1d:%4d", &source, &code ) != 2 )
++			{
++				const char *map = STRING( gpGlobals->mapname );
++				if ( !strcmp( map, "c_start" ) || !strcmp( map, "c_start2" ) )
++				{
++					source = 1;
++					code = m_iPadlockNumber[1] * 1000 + m_iPadlockNumber[2] * 100 + m_iPadlockNumber[3] * 10 + m_iPadlockNumber[4];
++				}
++			}
+ 			MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pev );
+ 				WRITE_BYTE( i );
+-				WRITE_BYTE( 0 );
+-				WRITE_SHORT( 0 );
+-				WRITE_BYTE( 0 );
++				WRITE_BYTE( isCode );
++				WRITE_SHORT( code );
++				WRITE_BYTE( source );
+ 				WRITE_STRING( documentsstruct[i].note1 );
+ 				WRITE_STRING( documentsstruct[i].note2 );
+ 				WRITE_STRING( documentsstruct[i].note3 );
+@@ -14360,8 +14373,11 @@ void CBasePlayer::DebugDocuments( void )
+ // copy at most the field size so android's fortify check does not abort
+ static void FieldCopy( char *dst, size_t size, const char *src )
+ {
+-	size_t len = strlen( src ) + 1;
+-	memcpy( dst, src, len < size ? len : size );
++	if ( size )
++	{
++		strncpy( dst, src, size - 1 );
++		dst[size - 1] = 0;
++	}
+ }
+ 
+ void CBasePlayer::AddDocument( CCoFDocument *pDocument )
+@@ -14373,13 +14389,12 @@ void CBasePlayer::AddDocument( CCoFDocument *pDocument )
+ 
+ 	for ( i = 1; i <= 16; i++ )
+ 	{
+-		if ( strlen( documentsstruct[i].note1 ) > 1 )
+-		{
+-			if ( !strcmp( documentsstruct[i].note1, pDocument->note1 ) )
+-			{
+-				return;
+-			}
+-		}
++		const documents &note = documentsstruct[i];
++		if ( !note.note1[0] || strncmp( note.note1, pDocument->note1, sizeof( note.note1 ) - 1 ) )
++			continue;
++		if ( strlen( pDocument->note1 ) < sizeof( note.note1 ) ||
++			!strncmp( note.page1, pDocument->page1, sizeof( note.page1 ) - 1 ) )
++			return;
+ 	}
+ 
+ 	for ( i = 1; i <= 16; i++ )
+@@ -14393,7 +14408,7 @@ void CBasePlayer::AddDocument( CCoFDocument *pDocument )
  
  			std::vector<std::string> text_file;
  
@@ -1737,7 +2480,24 @@ index 14cb100b4a73f7015096c59de809d1906173776c..cb9027f9781ecdfaa2eb689122f20645
  			std::string temp;
  			char DestinationText[256];
  
-@@ -14819,7 +14820,7 @@ void CBasePlayer::MultiplayerTouch( CBaseEntity *pOther )
+@@ -14459,6 +14474,16 @@ void CBasePlayer::RecallDocument( int slot )
+ 
+ 	if ( strlen( documentsstruct[slot].note1 ) > 1 )
+ 	{
++		const char *page = documentsstruct[slot].page1;
++		int type = !strncmp( page, "user", 4 ) ? 1 : !strncmp( page, "pass", 4 ) ? 2 : 0;
++		if ( type && page[4] >= '1' && page[4] <= '8' && !page[5] )
++		{
++			MESSAGE_BEGIN( MSG_ONE, gmsgUserDoc, NULL, pev );
++				WRITE_BYTE( type );
++				WRITE_BYTE( page[4] - '0' );
++			MESSAGE_END();
++			return;
++		}
+ 		MESSAGE_BEGIN( MSG_ONE, gmsgNoteDoc, NULL, pev );
+ 			WRITE_STRING( documentsstruct[slot].page1 );
+ 			WRITE_STRING( documentsstruct[slot].page2 );
+@@ -14819,7 +14844,7 @@ void CBasePlayer::MultiplayerTouch( CBaseEntity *pOther )
  
  std::string CBasePlayer::EncryptStatsFile( std::string value, std::string key )
  {

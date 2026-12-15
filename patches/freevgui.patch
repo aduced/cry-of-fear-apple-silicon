@@ -1,3 +1,32 @@
+diff --git a/controls/text.cpp b/controls/text.cpp
+index 25fdc6f7ad4d716440ee3376ab4c871621aefc33..c691021a2a4bf02c51b4ae6b7b63c9184f7000ec 100644
+--- a/controls/text.cpp
++++ b/controls/text.cpp
+@@ -122,7 +122,7 @@ void TextEntry::doInsertChar( char ch )
+ {
+ 	line.ensureCapacity( line.getCount() + 1 );
+ 	line.setCount( line.getCount() + 1 );
+-	for( int i = line.getCount() - 1; i >= cursorPos; i-- )
++	for( int i = line.getCount() - 2; i >= cursorPos; i-- )
+ 		setCharAt( line[i], i + 1 );
+ 
+ 	setCharAt( ch, cursorPos );
+@@ -147,14 +147,13 @@ void TextEntry::doBackspace()
+ 
+ void TextEntry::doDelete()
+ {
+-	if( !line.getCount() || cursorPos != line.getCount( ))
++	if( cursorPos >= line.getCount() )
+ 		return;
+ 
+ 	for( int i = cursorPos + 1; i < line.getCount(); i++ )
+ 		setCharAt( line[i], i - 1 );
+ 
+ 	line.setCount( line.getCount() - 1 );
+-	cursorPos--;
+ 	resetCursorBlink();
+ 	repaint();
+ }
 diff --git a/inputstream.cpp b/inputstream.cpp
 index a4803edd2515871157b474e4b4e90baee06ec84f..3b323a1221c24879cde5a74b51b22ba8b647c61e 100644
 --- a/inputstream.cpp

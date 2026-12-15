@@ -13,7 +13,7 @@ These results cover Apple Silicon development builds. Repeat the checks on each 
 | Audio | CoreAudio initialized at 44.1 kHz. The local PCM cache converted 58 WAV files without failures. Automated tests used silent audio. |
 | Font performance | The slowest measured 64-pixel menu font build went from 4.81 to 0.11 seconds. Fourteen rendered font bitmaps matched byte for byte. |
 
-## Campaign regression checks
+## Earlier campaign regression checks
 
 The installed app signed on to 83 distinct maps in an isolated profile. Its log contained no engine errors, crashes or missing animation reports. The app passed strict code-signature verification and its process reported `translated=0 query=0`.
 
@@ -23,10 +23,24 @@ The fixes cover a transition crash in decal rendering, a missing player referenc
 
 ## Known limitations
 
-- Full unassisted progression through puzzles, combat, story choices and ending unlocks remains unverified. The connected run used a development build before the final two idle animation fixes.
+- Full unassisted progression through puzzles, combat, story choices and ending unlocks remains unverified. The assisted runs use a test controller to reach triggers after the opening puzzle.
 - Seventeen distinct model sound paths have no matching WAV in the local installation. These include cutscene footsteps and optional item cues. The impact on normal play is unknown. Windows audio mix, synchronization and visual parity remain unverified.
 - Six random spawn markers in `c_buscity` name a missing creature class. They keep the original empty outcomes. Two unused transition brushes have no matching landmarks and are excluded from save-link enumeration.
 - Some legacy configuration commands remain unsupported. SDL reported an unsupported operation during display changes even though the requested sizes were reached. Online play is disabled.
+
+## Preview 0.1.2 disk image
+
+The app ran directly from the read-only image with an isolated profile and external game data. All eight binaries passed the ARM64 and signature checks. The game signed on to 83 distinct maps and exited normally. The image contained only the runtime and an Applications shortcut. No nonempty file among the 98 runtime files and 157 engine archive entries matched any of the 6,285 local game and profile files checked.
+
+The following tests used a separate input controller with the same client and server binaries as the disk image. The controller is absent from the release.
+
+- **Café computer.** Keyboard and mouse logins both worked. The keyboard check covered editing, switching fields, an incorrect attempt, closing and reopening the panel, and a successful retry.
+- **Notes and saves.** A code survived a map change, save, quit and reload. It opened the corresponding padlock. In a test save with the café code removed, the notebook recovered the same code and the padlock opened. A tape-recorder save reloaded through the slot menu and again in the installed app.
+- **Other puzzles.** The basement keypad accepted fresh input after cancellation by keyboard and mouse. The mobile phone showed each digit once and cleared on reopening. Both input methods worked on the landline. The boiler and statue tests triggered their completion events.
+
+An assisted campaign run with the release client and server reached the first ending with 93 player transfers. The controller completed the opening camera puzzle with simulated input and then placed the player at transition triggers. All 91 expected triggers matched. Separate branch checks reached the other four ending routes. A separate restart test confirmed that ending unlocks persisted in the player profile without changing the original Steam files.
+
+Older saves may lack the data needed to recover a previously collected code. If a clue is missing, try an earlier save from before you collected it.
 
 ## Preview 0.1.1 disk image
 

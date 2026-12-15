@@ -10,8 +10,8 @@
       "url": "https://github.com/SiemON-SMX/hlsdk-portable.git",
       "commit": "80b400b437f1f619ef8acae5b665f1a0a0965ef4",
       "patch": "patches/client.patch",
-      "patched_tree": "1208d1af7acf2f7397b8353169c06b54e1273abb",
-      "runtime_tree": "472abcd884094cd5b0fa91b552db704fb0b1f0f2"
+      "patched_tree": "a0e0745c5767a1cb9a616566a23d90714dcdfafe",
+      "runtime_tree": "01e8fb966e999dc4ba06b01858510c0d50d548af"
     },
     "engine/3rdparty/mainui": {
       "url": "https://github.com/SiemON-SMX/mainui_cpp",
@@ -63,7 +63,7 @@
       "url": "https://github.com/SiemON-SMX/freevgui",
       "commit": "8e34cac58493243d3a625db3300281140b79a056",
       "patch": "patches/freevgui.patch",
-      "patched_tree": "abc563210846eb5a5d563ea0a58675b847b42657"
+      "patched_tree": "7e38f4338b2c9f32a2541ee2ee5bd3d68cc1145b"
     }
   },
   "reference": {

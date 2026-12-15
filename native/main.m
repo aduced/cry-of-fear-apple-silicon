@@ -4,6 +4,9 @@
 #import <dlfcn.h>
 #import <unistd.h>
 #import <fcntl.h>
+#import <errno.h>
+#import <stdio.h>
+#import <sys/stat.h>
 
 #if !defined(__arm64__)
 #error The launcher must be built for native Apple Silicon
@@ -92,6 +95,25 @@ static NSString *findData(NSString *resources, NSString *support, NSString *home
     }
 }
 
+static BOOL prepareUnlocks(NSString *home, NSString *data) {
+    NSString *relative = @"cryoffear/scriptsettings.dat";
+    NSString *path = join(home, relative);
+    struct stat info;
+    if (lstat(path.fileSystemRepresentation, &info) == 0)
+        return S_ISREG(info.st_mode) && access(path.fileSystemRepresentation, R_OK) == 0;
+    if (errno != ENOENT) return NO;
+
+    NSData *seed = [NSData dataWithContentsOfFile:join(data, relative)];
+    if (!seed.length) return NO;
+    NSString *temp = [path stringByAppendingFormat:@".%@", NSUUID.UUID.UUIDString];
+    if (![seed writeToFile:temp options:NSDataWritingWithoutOverwriting error:NULL]) return NO;
+    if (renamex_np(temp.fileSystemRepresentation, path.fileSystemRepresentation, RENAME_EXCL) == 0)
+        return YES;
+    int error = errno;
+    unlink(temp.fileSystemRepresentation);
+    return error == EEXIST && lstat(path.fileSystemRepresentation, &info) == 0 && S_ISREG(info.st_mode);
+}
+
 static void *module(NSString *dir, NSString *file, const char *sym) {
     void *handle = dlopen(join(dir,file).fileSystemRepresentation, RTLD_NOW|RTLD_LOCAL);
     void *api = handle ? dlsym(handle,sym) : NULL;
@@ -141,6 +163,8 @@ int main(int argc, char **argv) {
         if (!data) return testing || verify ? 3 : 0;
         fprintf(stderr, "[native] Steam game data located. %s\n", [data isEqual:res]?"Internal":"External");
         if (verify) return 0;
+        if (!prepareUnlocks(home, data))
+            return fail(@"Couldn’t initialize unlocks. Check that the Steam installation contains cryoffear/scriptsettings.dat and the Cry of Fear profile is writable.");
         if (chdir(home.fileSystemRepresentation)) return fail(@"The settings folder is not accessible.");
         setenv("XASH3D_BASEDIR",home.fileSystemRepresentation,1);
         setenv("XASH3D_RODIR",data.fileSystemRepresentation,1);
