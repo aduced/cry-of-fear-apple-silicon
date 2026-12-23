@@ -608,6 +608,21 @@ index 436e321062268b99cf6063483688c39f9da98f8b..6637424f414b065f097ba8e8248a409f
  	m_CommentaryButton.getSize( wide, tall );
  	m_CommentaryButton.setPos( ScreenWidth / 2 - wide / 2, y + 490 );
  
+diff --git a/cl_dll/frame_size.h b/cl_dll/frame_size.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..30d61826e8833c2e725988140b3a4e3720411eb9
+--- /dev/null
++++ b/cl_dll/frame_size.h
+@@ -0,0 +1,9 @@
++#pragma once
++static inline int CoFFrameWidth() {
++    int w = (int)gEngfuncs.pfnGetCvarFloat("vid_width");
++    return w > 0 ? w : ScreenWidth;
++}
++static inline int CoFFrameHeight() {
++    int h = (int)gEngfuncs.pfnGetCvarFloat("vid_height");
++    return h > 0 ? h : ScreenHeight;
++}
 diff --git a/cl_dll/gamemenu.cpp b/cl_dll/gamemenu.cpp
 index 8600f8d8d67ab3f2a04a97893ba5494ed71ccff0..526b085e682fcb1557168e09baa6cd90e9bcdf1b 100644
 --- a/cl_dll/gamemenu.cpp
@@ -864,10 +879,52 @@ index 07219b0071f6bf851a0a911c5e042095ca15c0e5..0bcb3f1037f7936ee3b86c6b61fa2c78
  						gl.glVertex3f(ofsx/(float)iViewWide, (ofsy2-256)/(float)iViewTall, -1);
  					gl.glEnd();
 diff --git a/cl_dll/gl_rsurf.cpp b/cl_dll/gl_rsurf.cpp
-index fff6863b18d9ddee71e87a56e320d882445631d4..e6e20d3c490a6d5ed4ed76166ee78ed49ce187d7 100644
+index fff6863b18d9ddee71e87a56e320d882445631d4..081274f14014b48b84540b940653ffab97a3e384 100644
 --- a/cl_dll/gl_rsurf.cpp
 +++ b/cl_dll/gl_rsurf.cpp
-@@ -1006,8 +1006,10 @@ GLboolean LoadProgramNative(GLenum target, GLenum format, GLsizei len, const cha
+@@ -15,12 +15,14 @@
+ #include "r_studioint.h"
+ #include "ref_params.h"
+ #include "gl_renderer.h"
++#include "../../native/mod_catalog.h"
+ 
+ 
+ extern int norm_cubemap_id;
+ 
+ int HasDynamicLights(); // if TRUE, lightmaps should be drawn separately
+ static int hasdynlights;
++static bool cofBright;
+ 
+ // debug info collection
+ static int wpolytotal;
+@@ -605,7 +607,8 @@ void PrepareFirstPass()
+ 	skychain = NULL;
+ 	needs_special_bump_passes = 0;
+ 	needs_second_pass = 0;
+-	hasdynlights = HasDynamicLights();
++	cofBright = gEngfuncs.GetMaxClients() == 1 && ((int)gEngfuncs.pfnGetCvarFloat("cof_local_state") & COF_BRIGHT);
++	hasdynlights = !cofBright && HasDynamicLights();
+ 	int i;
+ 	for (i = 0; i < 64; i++)
+ 		lightmapchains[i] = NULL;
+@@ -660,7 +663,15 @@ void DrawPolyFirstPass (msurface_t *s)
+ 		return;
+ 	}
+ 
+-	if (s->flags & SURF_BUMPREADY && cv_bump->value)
++	if (cofBright)
++	{
++		texture_t *tex = R_TextureAnimation(s->texinfo->texture);
++		SetTexPointer(0, TC_TEXTURE);
++		SetTexEnvs(ENVSTATE_REPLACE);
++		Bind2DTexture(GL_TEXTURE0_ARB, EngineTexNum(tex->gl_texturenum));
++		DrawPolyFromArray(s);
++	}
++	else if (s->flags & SURF_BUMPREADY && cv_bump->value)
+ 		DrawBumpedPoly(s);
+ 	else
+ 		DrawNormalPoly(s);
+@@ -1006,8 +1017,10 @@ GLboolean LoadProgramNative(GLenum target, GLenum format, GLsizei len, const cha
  	{
  		char buf[64];
  		ConLog("Failed to load fragment program. errorPos %d, isNative %d\n", errorPos, isNative);
@@ -1843,18 +1900,39 @@ index f460c7ec148893c109df7b49664385bd8a88f413..e8550aa0bb12c65e3aa75be865dd79e1
  
  void CTextureManager::LevelInit( void )
 diff --git a/cl_dll/tri.cpp b/cl_dll/tri.cpp
-index 8b932c2b1103337b9f84d49ead94789e1543db83..75f9f64ca224aa17a8c6154ecd4726f6f8b25e15 100644
+index 8b932c2b1103337b9f84d49ead94789e1543db83..d91cee69797dd63ea505e81311215ad1db98bc22 100644
 --- a/cl_dll/tri.cpp
 +++ b/cl_dll/tri.cpp
-@@ -12,6 +12,7 @@
+@@ -12,6 +12,8 @@
  
  #include "hud.h"
  #include "cl_util.h"
 +#include "frame_size.h"
++#include "../../native/mod_catalog.h"
  #include "wrect.h"
  
  // Triangle rendering apis are in gEngfuncs.pTriAPI
-@@ -171,19 +172,21 @@ Orthogonal polygons
+@@ -134,7 +136,8 @@ void BlackFog ( void )
+ {
+ 	//Not in water and we want fog.
+ 	static float fColorBlack[3] = {0,0,0};
+-	bool bFog = g_iWaterLevel < 2 && g_fStartDist > 0 && g_fEndDist > 0;
++	bool bFog = g_iWaterLevel < 2 && g_fStartDist > 0 && g_fEndDist > 0 &&
++		!(gEngfuncs.GetMaxClients() == 1 && ((int)gEngfuncs.pfnGetCvarFloat("cof_local_state") & COF_NOFOG));
+ 	if (bFog)
+ 		gEngfuncs.pTriAPI->Fog ( fColorBlack, g_fStartDist, g_fEndDist, bFog );
+ 	else
+@@ -144,7 +147,8 @@ void BlackFog ( void )
+ void RenderFog ( void )
+ {
+ 	//Not in water and we want fog.
+-	bool bFog = g_iWaterLevel < 2 && g_fStartDist > 0 && g_fEndDist > 0;
++	bool bFog = g_iWaterLevel < 2 && g_fStartDist > 0 && g_fEndDist > 0 &&
++		!(gEngfuncs.GetMaxClients() == 1 && ((int)gEngfuncs.pfnGetCvarFloat("cof_local_state") & COF_NOFOG));
+ 	if (bFog)
+ 	{
+ 		glEnable(GL_FOG);
+@@ -171,19 +175,21 @@ Orthogonal polygons
  
  void OrthoQuad(int x1, int y1, int x2, int y2)
  {
@@ -1880,7 +1958,7 @@ index 8b932c2b1103337b9f84d49ead94789e1543db83..75f9f64ca224aa17a8c6154ecd4726f6
  
  	gEngfuncs.pTriAPI->End(); //end our list of vertexes
  
-@@ -244,18 +247,20 @@ void DrawSpriteAsPoly( HSPRITE hspr, wrect_t *rect, wrect_t *screenpos, int mode
+@@ -244,18 +250,20 @@ void DrawSpriteAsPoly( HSPRITE hspr, wrect_t *rect, wrect_t *screenpos, int mode
  	float y = rect->top / (float)SPR_Height(hspr, 0) + 0.01;
  	float y2 = rect->bottom / (float)SPR_Height(hspr, 0) - 0.01;
  
@@ -2196,6 +2274,40 @@ index d00d42bae82df811552f9a3df881317ff714685f..7d9578a8521768abdbb7fab78e3d923c
  					strcpy( pPlayer->documentsstruct[i].label, "nerds" );
  
  					MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pPlayer->pev );
+diff --git a/dlls/combat.cpp b/dlls/combat.cpp
+index 26ae88114340ba761f43ec5850108d7133c4ade5..6a90ef1c0fa5a300bd9ac0ab952f812e744a304a 100644
+--- a/dlls/combat.cpp
++++ b/dlls/combat.cpp
+@@ -34,6 +34,9 @@
+ #include "../engine/studio.h" //LRC
+ #include "pm_materials.h" // buz
+ #include "doctorboss.h"
++#include "../../native/mod_catalog.h"
++
++int CofState();
+ 
+ extern DLL_GLOBAL Vector		g_vecAttackDir;
+ extern DLL_GLOBAL int			g_iSkillLevel;
+@@ -1225,7 +1228,7 @@ int CBaseMonster :: TakeDamage( entvars_t *pevInflictor, entvars_t *pevAttacker,
+ 
+ 		CBasePlayer *pPlayer = GetClassPtr( (CBasePlayer *)pev );
+ 
+-		if ( pPlayer && pPlayer->m_bInfiniteHealth )
++		if ( pPlayer && (pPlayer->m_bInfiniteHealth || (CofState() & COF_HEALTH)) )
+ 			return 0;
+ 	}
+ 
+@@ -1236,6 +1239,10 @@ int CBaseMonster :: TakeDamage( entvars_t *pevInflictor, entvars_t *pevAttacker,
+ 	}
+ 
+ 	// do the damage
++	if ( flTake > 0 && pevAttacker && (pevAttacker->flags & FL_CLIENT) && (pev->flags & FL_MONSTER) &&
++		!IsPlayer() && !m_bIsBoss && !m_pCine && m_MonsterState != MONSTERSTATE_SCRIPT &&
++		pev->health > flTake && (CofState() & COF_DAMAGE) )
++		flTake = pev->health;
+ 	pev->health -= flTake;
+ 
+ 
 diff --git a/dlls/effects.cpp b/dlls/effects.cpp
 index 5f8141492cefe12bd3463a3cd82b558eedcc9fbb..06eeceb67d1b0118691a03e0e5f779d49af2c87d 100644
 --- a/dlls/effects.cpp
@@ -2333,6 +2445,22 @@ index 5f8141492cefe12bd3463a3cd82b558eedcc9fbb..06eeceb67d1b0118691a03e0e5f779d4
  			CBaseEntity *pNerd = CBaseEntity::Create( (char *)STRING(pList[random]->pev->message), pList[random]->pev->origin, pList[random]->pev->angles, NULL );
  
  			if ( pNerd && strstr( STRING(pNerd->pev->classname), "_slower" ) )
+diff --git a/dlls/game.cpp b/dlls/game.cpp
+index ab80d9404a68a0d00b91915e5ea6bba2f680c3e6..e19b5c878d8c11410eabdd1140be29c2a9706b1e 100644
+--- a/dlls/game.cpp
++++ b/dlls/game.cpp
+@@ -481,8 +481,11 @@ cvar_t	*g_footsteps = NULL;
+ 
+ // Register your console variables here
+ // This gets called one time when the game is initialied
++void CofRegisterCommands();
++
+ void GameDLLInit( void )
+ {
++	CofRegisterCommands();
+ 	SteamAPI_Init();
+ 
+ 	// Register cvars here:
 diff --git a/dlls/monsters.cpp b/dlls/monsters.cpp
 index 6c300ecbeb88cfaf9c727aa4848024695c024062..651c9e90d312ccaff33257d539806182d02576e8 100644
 --- a/dlls/monsters.cpp
@@ -2393,7 +2521,7 @@ index d8d39256baa8475c42d9148ccf242eab10210e33..dbb903528a837d00f65e18844236c759
  
  TYPEDESCRIPTION	CFuncTrackTrain::m_SaveData[] = 
 diff --git a/dlls/player.cpp b/dlls/player.cpp
-index 14cb100b4a73f7015096c59de809d1906173776c..8cd5753b11c684757f063617e972758beb715078 100644
+index 14cb100b4a73f7015096c59de809d1906173776c..c32a47aacc11b33dc6e1f283119ef9dcf4131997 100644
 --- a/dlls/player.cpp
 +++ b/dlls/player.cpp
 @@ -1,3 +1,4 @@
@@ -2401,7 +2529,15 @@ index 14cb100b4a73f7015096c59de809d1906173776c..8cd5753b11c684757f063617e972758b
  #include <stdint.h>
  /***
  *
-@@ -849,7 +850,7 @@ TYPEDESCRIPTION	CBasePlayer::m_playerSaveData[] =
+@@ -42,6 +43,7 @@
+ #include "animation.h"
+ #include <fstream>
+ #include <vector>
++#include "../../native/mod_server.h"
+ 
+ // #define DUCKFIX
+ 
+@@ -849,7 +851,7 @@ TYPEDESCRIPTION	CBasePlayer::m_playerSaveData[] =
  	DEFINE_FIELD( CBasePlayer, m_iHeadShieldOn, FIELD_INTEGER ),
  	DEFINE_FIELD( CBasePlayer, m_bJustJumped, FIELD_BOOLEAN ),
  	DEFINE_FIELD( CBasePlayer, m_flMaxJustJumpedTime, FIELD_TIME ),
@@ -2410,7 +2546,23 @@ index 14cb100b4a73f7015096c59de809d1906173776c..8cd5753b11c684757f063617e972758b
  	DEFINE_FIELD( CBasePlayer, m_bUsedVanNumber, FIELD_BOOLEAN ),
  };
  
-@@ -9003,11 +9004,23 @@ void CBasePlayer :: UpdateClientData( void )
+@@ -1567,6 +1569,7 @@ void CBasePlayer :: TraceAttack( entvars_t *pevAttacker, float flDamage, Vector
+ 
+ int CBasePlayer :: TakeDamage( entvars_t *pevInflictor, entvars_t *pevAttacker, float flDamage, int bitsDamageType )
+ {
++	if ( CofState() & COF_GOD ) return 0;
+ 	if ( b_GoingThroughADoor )
+ 		return 0;
+ 
+@@ -3776,6 +3779,7 @@ void CBasePlayer::UpdateStatusBar()
+ 
+ void CBasePlayer::PreThink(void)
+ {
++	CofPlayerFrame(this);
+ 	if ( m_bHoldingBreath )
+ 	{
+ 		if ( m_pActiveItem && FClassnameIs( m_pActiveItem->edict(), "weapon_rifle" ) )
+@@ -9003,11 +9007,23 @@ void CBasePlayer :: UpdateClientData( void )
  
  		for ( int i = 1; i <= 16; i++ )
  		{
@@ -2437,7 +2589,16 @@ index 14cb100b4a73f7015096c59de809d1906173776c..8cd5753b11c684757f063617e972758b
  				WRITE_STRING( documentsstruct[i].note1 );
  				WRITE_STRING( documentsstruct[i].note2 );
  				WRITE_STRING( documentsstruct[i].note3 );
-@@ -14360,8 +14373,11 @@ void CBasePlayer::DebugDocuments( void )
+@@ -12919,6 +12935,8 @@ void CBasePlayer::StaminaThink( void )
+ 	if ( ( pev->flags & (1<<19) ) && m_fStamina >= 1 )
+ 		pev->flags &= ~(1<<19);
+ 
++	if ( CofState() & COF_STAMINA )
++		m_fStamina = 100;
+ 	if ( m_fStamina < 0 )
+ 		m_fStamina = 0;
+ 
+@@ -14360,8 +14378,11 @@ void CBasePlayer::DebugDocuments( void )
  // copy at most the field size so android's fortify check does not abort
  static void FieldCopy( char *dst, size_t size, const char *src )
  {
@@ -2451,7 +2612,7 @@ index 14cb100b4a73f7015096c59de809d1906173776c..8cd5753b11c684757f063617e972758b
  }
  
  void CBasePlayer::AddDocument( CCoFDocument *pDocument )
-@@ -14373,13 +14389,12 @@ void CBasePlayer::AddDocument( CCoFDocument *pDocument )
+@@ -14373,13 +14394,12 @@ void CBasePlayer::AddDocument( CCoFDocument *pDocument )
  
  	for ( i = 1; i <= 16; i++ )
  	{
@@ -2471,7 +2632,7 @@ index 14cb100b4a73f7015096c59de809d1906173776c..8cd5753b11c684757f063617e972758b
  	}
  
  	for ( i = 1; i <= 16; i++ )
-@@ -14393,7 +14408,7 @@ void CBasePlayer::AddDocument( CCoFDocument *pDocument )
+@@ -14393,7 +14413,7 @@ void CBasePlayer::AddDocument( CCoFDocument *pDocument )
  
  			std::vector<std::string> text_file;
  
@@ -2480,7 +2641,7 @@ index 14cb100b4a73f7015096c59de809d1906173776c..8cd5753b11c684757f063617e972758b
  			std::string temp;
  			char DestinationText[256];
  
-@@ -14459,6 +14474,16 @@ void CBasePlayer::RecallDocument( int slot )
+@@ -14459,6 +14479,16 @@ void CBasePlayer::RecallDocument( int slot )
  
  	if ( strlen( documentsstruct[slot].note1 ) > 1 )
  	{
@@ -2497,7 +2658,7 @@ index 14cb100b4a73f7015096c59de809d1906173776c..8cd5753b11c684757f063617e972758b
  		MESSAGE_BEGIN( MSG_ONE, gmsgNoteDoc, NULL, pev );
  			WRITE_STRING( documentsstruct[slot].page1 );
  			WRITE_STRING( documentsstruct[slot].page2 );
-@@ -14819,7 +14844,7 @@ void CBasePlayer::MultiplayerTouch( CBaseEntity *pOther )
+@@ -14819,7 +14849,7 @@ void CBasePlayer::MultiplayerTouch( CBaseEntity *pOther )
  
  std::string CBasePlayer::EncryptStatsFile( std::string value, std::string key )
  {
@@ -2563,10 +2724,19 @@ index f64b0bc69e6ddcf2c579f405c7c5f9dc6892426e..06d86dfdc041787fcfb409b9a145e4c7
  					case FIELD_ENTITY:
  						entityIndex = *( int *)pInputData;
 diff --git a/dlls/weapons.cpp b/dlls/weapons.cpp
-index 671331d9f76fdfe2870ddfc43fa8557ed4e15589..31bbd2e3ab65c4ff2c0e88f161209e1ee851f636 100644
+index 671331d9f76fdfe2870ddfc43fa8557ed4e15589..c08b26454d2a4e6f9626fc693e95abc3bbf3d430 100644
 --- a/dlls/weapons.cpp
 +++ b/dlls/weapons.cpp
-@@ -587,7 +587,7 @@ TYPEDESCRIPTION	CBasePlayerItem::m_SaveData[] =
+@@ -448,6 +448,8 @@ void W_Precache(void)
+ 	UTIL_PrecacheOtherWeapon( "weapon_flashlight" );
+ 
+ 	UTIL_PrecacheOtherWeapon( "weapon_mobile" );
++	if ( g_pGameRules && !g_pGameRules->IsMultiplayer() )
++		UTIL_PrecacheOtherWeapon( "weapon_radio" );
+ 
+ 	// glock
+ 	UTIL_PrecacheOtherWeapon( "weapon_glock" );
+@@ -587,7 +589,7 @@ TYPEDESCRIPTION	CBasePlayerItem::m_SaveData[] =
  	DEFINE_FIELD( CBasePlayerItem, m_iRageLevel, FIELD_INTEGER ),
  	DEFINE_FIELD( CBasePlayerItem, m_fNextRageDecrease, FIELD_TIME ),
  	DEFINE_FIELD( CBasePlayerItem, m_iSprintIdleAnim1, FIELD_INTEGER ),
@@ -2575,6 +2745,24 @@ index 671331d9f76fdfe2870ddfc43fa8557ed4e15589..31bbd2e3ab65c4ff2c0e88f161209e1e
  	DEFINE_FIELD( CBasePlayerItem, m_fReloadSpeed, FIELD_FLOAT ),
  	DEFINE_FIELD( CBasePlayerItem, m_bRifleReload, FIELD_BOOLEAN ),
  	DEFINE_FIELD( CBasePlayerItem, m_bWantToEndReload, FIELD_BOOLEAN ),
+@@ -808,6 +810,8 @@ CBaseEntity* CBasePlayerItem::Respawn( void )
+ 	return pNewWeapon;
+ }
+ 
++bool CofGranting();
++
+ void CBasePlayerItem::DefaultTouch( CBaseEntity *pOther )
+ {
+ 	if ( !pOther )
+@@ -821,7 +825,7 @@ void CBasePlayerItem::DefaultTouch( CBaseEntity *pOther )
+ 
+ 	if ( pPlayer && !strcmp( STRING( pev->classname ), "weapon_tmp" ) )
+ 	{
+-		if ( !pPlayer->IsDonator() )
++		if ( !CofGranting() && !pPlayer->IsDonator() )
+ 		{
+ 			UTIL_ProMessage( pPlayer, "This is a donator-only weapon.", 5, false );
+ 			return;
 diff --git a/engine/eiface.h b/engine/eiface.h
 index 2863319e34a9d67d4e04c337848fee399725d8e8..d5296a20f05df7b9d51104968aec9335de6bc9cd 100644
 --- a/engine/eiface.h
@@ -2590,6 +2778,25 @@ index 2863319e34a9d67d4e04c337848fee399725d8e8..d5296a20f05df7b9d51104968aec9335
  #define DEFINE_FIELD(type,name,fieldtype)		_FIELD(type, name, fieldtype, 1, 0)
  #define DEFINE_ARRAY(type,name,fieldtype,count)		_FIELD(type, name, fieldtype, count, 0)
  #define DEFINE_ENTITY_FIELD(name,fieldtype)		_FIELD(entvars_t, name, fieldtype, 1, 0 )
+diff --git a/game_shared/asset_path.h b/game_shared/asset_path.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb51ae3c018888b9dcd8da41f865f90a9d6be85b
+--- /dev/null
++++ b/game_shared/asset_path.h
+@@ -0,0 +1,13 @@
++#pragma once
++#include <cstdlib>
++#include <string>
++#include <unistd.h>
++inline std::string CoFReadPath(const char *relative)
++{
++    std::string path(relative);
++    const char *root = std::getenv("XASH3D_RODIR");
++    if (!root || !*root || path.empty() || path[0] == '/' ||
++        path.find("..") != std::string::npos || access(relative, R_OK) == 0)
++        return path;
++    return std::string(root) + "/" + path;
++}
 diff --git a/game_shared/vgui_checkbutton2.cpp b/game_shared/vgui_checkbutton2.cpp
 index 34ae12639c13d0667ba97cd4ced0b16ee44c3d82..77449839aa6bf30b2c29c10aed4e7da30c44abab 100644
 --- a/game_shared/vgui_checkbutton2.cpp
@@ -2648,37 +2855,3 @@ index 79fd025b031bd7fcb23041153b4b2810827d682d..9fe562b9881e82f7e05bbf064cc3dd2f
  };
  }
  #endif // VGUI_CHECKBUTTON2_H
-diff --git a/cl_dll/frame_size.h b/cl_dll/frame_size.h
-new file mode 100644
-index 0000000000000000000000000000000000000000..30d61826e8833c2e725988140b3a4e3720411eb9
---- /dev/null
-+++ b/cl_dll/frame_size.h
-@@ -0,0 +1,9 @@
-+#pragma once
-+static inline int CoFFrameWidth() {
-+    int w = (int)gEngfuncs.pfnGetCvarFloat("vid_width");
-+    return w > 0 ? w : ScreenWidth;
-+}
-+static inline int CoFFrameHeight() {
-+    int h = (int)gEngfuncs.pfnGetCvarFloat("vid_height");
-+    return h > 0 ? h : ScreenHeight;
-+}
-diff --git a/game_shared/asset_path.h b/game_shared/asset_path.h
-new file mode 100644
-index 0000000000000000000000000000000000000000..bb51ae3c018888b9dcd8da41f865f90a9d6be85b
---- /dev/null
-+++ b/game_shared/asset_path.h
-@@ -0,0 +1,13 @@
-+#pragma once
-+#include <cstdlib>
-+#include <string>
-+#include <unistd.h>
-+inline std::string CoFReadPath(const char *relative)
-+{
-+    std::string path(relative);
-+    const char *root = std::getenv("XASH3D_RODIR");
-+    if (!root || !*root || path.empty() || path[0] == '/' ||
-+        path.find("..") != std::string::npos || access(relative, R_OK) == 0)
-+        return path;
-+    return std::string(root) + "/" + path;
-+}

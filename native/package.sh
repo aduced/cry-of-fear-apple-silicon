@@ -36,8 +36,8 @@ if [ -e native/Game.icns ]; then cp native/Game.icns "$R/"; fi
 python3 - "$C/Info.plist" <<'PY'
 import plistlib, sys
 info=dict(CFBundleName='Cry of Fear', CFBundleDisplayName='Cry of Fear', CFBundleExecutable='Cry of Fear',
- CFBundleIdentifier='local.cof.native.arm64', CFBundlePackageType='APPL',CFBundleShortVersionString='0.1.2',
- CFBundleVersion='3',CFBundleInfoDictionaryVersion='6.0',CFBundleIconFile='Game.icns',
+ CFBundleIdentifier='local.cof.native.arm64', CFBundlePackageType='APPL',CFBundleShortVersionString='0.1.3',
+ CFBundleVersion='4',CFBundleInfoDictionaryVersion='6.0',CFBundleIconFile='Game.icns',
  LSApplicationCategoryType='public.app-category.games',LSMultipleInstancesProhibited=True,NSHighResolutionCapable=True,
  LSMinimumSystemVersion='27.2',NSPrincipalClass='NSApplication',
  NSHumanReadableCopyright='Game © Team Psykskallar. Unofficial ARM64 preview. Engine by Xash3D FWGS and SiemON-SMX. macOS patches by dolyq-sq.')

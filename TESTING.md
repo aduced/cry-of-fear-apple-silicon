@@ -13,6 +13,26 @@ These results cover Apple Silicon development builds. Repeat the checks on each 
 | Audio | CoreAudio initialized at 44.1 kHz. The local PCM cache converted 58 WAV files without failures. Automated tests used silent audio. |
 | Font performance | The slowest measured 64-pixel menu font build went from 4.81 to 0.11 seconds. Fourteen rendered font bitmaps matched byte for byte. |
 
+## Preview 0.1.3 disk image and mod menu
+
+The read-only disk image contained the app and an Applications shortcut. All eight binaries passed native ARM64 and code-signature checks. With external Steam data and an isolated profile, the packaged app loaded 83 distinct maps, connected the local player on each one and exited normally. It also passed the command and save test below. The [menu screenshot](docs/single-player-menu.png) came from the mounted app with the default switches off.
+
+The file check covered 98 runtime files and 157 entries inside the engine archive. No nonempty file matched the original Steam or local profile files checked. The package excludes the test driver, game files and personal saves.
+
+With a packaged app and original game data, run the following regression test from the project root. Pass the directory containing `cryoffear/maps` as the data path. Omit `--data` if the launcher can already find your game files without your usual profile.
+
+~~~sh
+python3 tools/test_mod_menu.py "release/Cry of Fear.app" --data "/path/to/Cry of Fear"
+~~~
+
+The test runs offscreen in a temporary profile under `verification`. It checks the initial flags, gives a Glock, a magazine and a fuse, refills ammunition, restores health, saves, spawns an enemy, reloads the save and checks inventory and ammunition again. It also checks invalid requests and the load-screen restriction.
+
+In the development checks, simulated SDL keyboard, mouse and text events exercised F6, search, inventory, the console, reset and mouse recapture without a developer flag. A separate offline two-slot session ignored F6 and rejected the mod commands. Only temporary test builds contained an input driver.
+
+- A sprint and jump reduced stamina to 64 with the option off and left it at 100 with the option on. Movement checks covered half, normal and double speed plus noclip and reset. One Glock shot killed an ordinary enemy with one-hit kill enabled. In the control run the enemy survived. No reload kept the clip at 15 after firing. Turning it off let the next shot reduce the clip to 14.
+- The catalog checks exercised 31 weapon IDs and aliases, 11 ammunition types, 65 inventory items, four other pickups and 12 enemy spawn classes. Full inventory, unavailable models and unknown identifiers returned messages. Screenshots covered both ESP modes, fullbright and switching map fog off and back on.
+- The clean build restored a 0.1.2 test slot with all menu flags off. The tape-recorder slot interface also saved and loaded in a test build. These checks did not include an unassisted campaign run or hands-on testing of physical input across different displays.
+
 ## Earlier campaign regression checks
 
 The installed app signed on to 83 distinct maps in an isolated profile. Its log contained no engine errors, crashes or missing animation reports. The app passed strict code-signature verification and its process reported `translated=0 query=0`.
@@ -59,4 +79,4 @@ The external-data check used a preconfigured folder. The interactive Steam hando
 - Review upstream notices, source availability and distribution terms. Review signing and notarization for the intended delivery method. Local developer builds use an ad hoc signature.
 - Inspect the final archive contents. Distribute only the reviewed runtime. Keep Steam content, local paths, logs and saves private.
 
-The latest log is `~/Library/Application Support/Cry of Fear/Logs/Latest.log`. Older portable installations use `Cry of Fear Data/Logs/Latest.log` beside the app. For reports, give the Mac model, macOS version, map, steps and expected result. Redact personal paths and account details from log excerpts.
+The latest log is `~/Library/Application Support/Cry of Fear/Logs/Latest.log`. Older portable installations use `Cry of Fear Data/Logs/Latest.log` beside the app. For reports, include the app and macOS versions, map, steps, expected result and any menu options in use. Redact personal paths and account details from log excerpts.

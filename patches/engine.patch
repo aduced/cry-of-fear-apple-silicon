@@ -138,7 +138,7 @@ index 35c2939c3ebfb7f302af18d1e86537558f08d7d6..edc4a1049e2cf469c9789952655e6a43
  		return 0;
  
 diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
-index 82c63e007ef92c85a4cecaed6a968de49e6f655f..34b9c32b57858aea8a74049ed3d0ff14ca54f967 100644
+index 82c63e007ef92c85a4cecaed6a968de49e6f655f..b924d62bbdf3fed2e76401b4892b09f2cd251885 100644
 --- a/engine/client/cl_main.c
 +++ b/engine/client/cl_main.c
 @@ -23,7 +23,6 @@ GNU General Public License for more details.
@@ -208,10 +208,27 @@ index 82c63e007ef92c85a4cecaed6a968de49e6f655f..34b9c32b57858aea8a74049ed3d0ff14
  
  	if( MSG_CheckOverflow( &send ))
  		Con_Printf( S_ERROR "%s: %s overflow!\n", __func__, MSG_GetName( &send ) );
+@@ -1776,6 +1751,7 @@ This is also called on Host_Error, so it shouldn't cause any errors
+ */
+ void CL_Disconnect( void )
+ {
++	CofDisconnect();
+ 	if( cls.state == ca_disconnected )
+ 		return;
+ 
 diff --git a/engine/client/cl_scrn.c b/engine/client/cl_scrn.c
-index 742204298a6e79a06e947e9a99fdb067dd5d39b0..0b6e531b025418287cb770c7b4c0906ef1e6cd52 100644
+index 742204298a6e79a06e947e9a99fdb067dd5d39b0..c454c2da4e14a4f5304e4f6ff376d72aa125072f 100644
 --- a/engine/client/cl_scrn.c
 +++ b/engine/client/cl_scrn.c
+@@ -687,7 +687,7 @@ void SCR_UpdateScreen( void )
+ 		break;
+ 	case ca_active:
+ 		Con_RunConsole ();
+-		V_RenderView();
++		CofRenderView();
+ 		break;
+ 	case ca_cinematic:
+ 		SCR_DrawCinematic();
 @@ -890,6 +890,14 @@ void SCR_VidInit( void )
  	// Remove when clgame.scrInfo is refactored out.
  	CL_GetScreenInfo( NULL );
@@ -442,6 +459,74 @@ index d5c8fd2bc1a169f7bab904b62a7f763babf97b8d..beba4a50cbb665a240a03f8553da4789
  
  	UI_SetActiveMenu( false );
  	cls.state = ca_cinematic;
+diff --git a/engine/client/client.h b/engine/client/client.h
+index 124d66b373dd5f76052c96f991b7474fbc3fd0e9..ecb10b03cdf07ab0bfd7a36e6fc8b701e0863817 100644
+--- a/engine/client/client.h
++++ b/engine/client/client.h
+@@ -1133,6 +1133,10 @@ qboolean Con_GetInputRect( int *x, int *y, int *w, int *h );
+ qboolean Con_IsButtonAt( int x, int y );
+ void Con_MouseMove( int x, int y );
+ void Con_DrawConsole( void );
++qboolean CofKey(int key, int down, qboolean repeated);
++qboolean CofChar(int key);
++void CofDisconnect(void);
++void CofRenderView(void);
+ void Con_DrawVersion( void );
+ int Con_UtfProcessChar( int in );
+ int Con_UtfProcessCharForce( int in );
+diff --git a/engine/client/console.c b/engine/client/console.c
+index c7b35c5d42028aa4f0fe1f5c273888fd7d5ac8d1..5c32c4d9bbb5b1c5a58f154c51cc7a6ddb944755 100644
+--- a/engine/client/console.c
++++ b/engine/client/console.c
+@@ -880,12 +880,18 @@ int Con_DrawString( int x, int y, const char *string, const rgba_t setColor )
+ Con_Init
+ ================
+ */
++static void CofInit(void);
++static void CofMonitor(const char *s);
++static qboolean CofDraw(void);
++static void CofInvalidate(void);
++
+ void Con_Init( void )
+ {
+ 	if( host.type == HOST_DEDICATED )
+ 		return; // dedicated server already have console
+ 
+ 	// must be init before startup video subsystem
++	CofInit();
+ 	Cvar_RegisterVariable( &scr_conspeed );
+ 	Cvar_RegisterVariable( &con_notifytime );
+ 	Cvar_RegisterVariable( &con_fontsize );
+@@ -954,6 +960,7 @@ If no console is visible, the notify window will pop up.
+ */
+ void Con_Print( const char *txt )
+ {
++	CofMonitor(txt);
+ 	static qboolean cr_pending = false;
+ 	static qboolean colorstring = false;
+ 	static char buf[MAX_PRINT_MSG];
+@@ -2430,6 +2437,7 @@ void Con_DrawConsole( void )
+ 
+ 	// check for console width changes from a vid mode change
+ 	Con_CheckResize ();
++	if (CofDraw()) return;
+ 
+ 	if( cls.state == ca_connecting || cls.state == ca_connected )
+ 	{
+@@ -2824,6 +2832,7 @@ Con_InvalidateFonts
+ */
+ void Con_InvalidateFonts( void )
+ {
++	CofInvalidate();
+ 	for( int i = 0; i < ARRAYSIZE( con.chars ); i++ )
+ 		CL_FreeFont( &con.chars[i] );
+ 	con.curFont = NULL;
+@@ -2911,3 +2920,5 @@ void Test_RunCon( void )
+ }
+ 
+ #endif /* XASH_ENGINE_TESTS */
++
++#include "../../../native/mod_menu.h"
 diff --git a/engine/client/dll_int/cl_game.c b/engine/client/dll_int/cl_game.c
 index 495245d76ef827d5b29aceda6d0024413cd671a7..6165127dd6a999bac33549e6fe29cc349241a2c5 100644
 --- a/engine/client/dll_int/cl_game.c
@@ -495,6 +580,19 @@ index 1f83e67361fc0f6347886be2b4d5a5b517b4a2f4..e64f5e280a6202a7e74c363c581c5869
  #ifdef XASH_INTERNAL_GAMELIBS
  	return true;
  #else
+diff --git a/engine/client/dll_int/cl_pmove.c b/engine/client/dll_int/cl_pmove.c
+index 9ca1f797393263f3a7bed808bb9b45d4f4a72ee3..269b74905b03c598e7325d89a23f0ec294d35c93 100644
+--- a/engine/client/dll_int/cl_pmove.c
++++ b/engine/client/dll_int/cl_pmove.c
+@@ -925,7 +925,7 @@ static void CL_RunUsercmd( local_state_t *from, local_state_t *to, usercmd_t *u,
+ 		CL_SetupPMove( clgame.pmove, from, &cmd, runfuncs, *time );
+ 
+ 		// motor!
+-		clgame.dllFuncs.pfnPlayerMove( clgame.pmove, false );
++		CofRunMove( clgame.pmove, false );
+ 
+ 		// copy results back to client
+ 		CL_FinishPMove( clgame.pmove, to );
 diff --git a/engine/client/dll_int/ref_common.c b/engine/client/dll_int/ref_common.c
 index 8ea38dc50cf15b6746c6acc98eb73e7276ce53ad..dae44f71f1e4e5cfea26e354d2eed2433db67091 100644
 --- a/engine/client/dll_int/ref_common.c
@@ -515,8 +613,34 @@ index 8ea38dc50cf15b6746c6acc98eb73e7276ce53ad..dae44f71f1e4e5cfea26e354d2eed243
  		Con_Reportf( S_WARN "missed or incomplete skybox '%s'\n", name );
  		R_SetupSky( DEFAULT_SKYBOX_NAME ); // force to default
  		return;
+diff --git a/engine/client/input/in_keys.c b/engine/client/input/in_keys.c
+index 92ee8e330cd3124ce946b8751413b2138cd24be9..1671653d18cc85013e41796aba5479cac24deec0 100644
+--- a/engine/client/input/in_keys.c
++++ b/engine/client/input/in_keys.c
+@@ -744,7 +744,13 @@ void GAME_EXPORT Key_Event( int key, int down )
+ 		return;
+ 
+ 	const char *kb = keys[key].binding;
++	qboolean repeat = keys[key].down;
+ 	keys[key].down = down ? true : false;
++	if (CofKey(key, down, repeat))
++	{
++		keys[key].down = down ? true : false;
++		return;
++	}
+ 
+ #ifdef HACKS_RELATED_HLMODS
+ 	if(( cls.key_dest == key_game ) && ( cls.state == ca_cinematic ) && ( key != K_ESCAPE || !down ))
+@@ -1072,6 +1078,7 @@ Normal keyboard characters, already shifted / capslocked / etc
+ */
+ void CL_CharEvent( int key )
+ {
++	if (CofChar(key)) return;
+ 	if( cls.key_dest == key_console && !Con_Visible( ))
+ 	{
+ 		if((char)key == '`' || (char)key == '?' )
 diff --git a/engine/client/input/input.c b/engine/client/input/input.c
-index 77afcc2381d1977a0a0705dbeaac054cc5824397..8e37943a1dfe81073d731aa9ad5c4413880c1bc9 100644
+index 77afcc2381d1977a0a0705dbeaac054cc5824397..ff7ccf1f28d06d81da9dbcd7b1ee51be88407613 100644
 --- a/engine/client/input/input.c
 +++ b/engine/client/input/input.c
 @@ -351,7 +351,7 @@ IN_MouseMove
@@ -543,6 +667,16 @@ index 77afcc2381d1977a0a0705dbeaac054cc5824397..8e37943a1dfe81073d731aa9ad5c4413
  
  	VGui_MouseMove( x, y );
  
+@@ -447,7 +449,8 @@ void IN_MWheelEvent( int y )
+ {
+ 	int b = y > 0 ? K_MWHEELUP : K_MWHEELDOWN;
+ 
+-	VGui_MWheelEvent( y );
++	if( !CofCaptureConsole() )
++		VGui_MWheelEvent( y );
+ 
+ 	Key_Event( b, true );
+ 	Key_Event( b, false );
 diff --git a/engine/client/sound/s_load.c b/engine/client/sound/s_load.c
 index 25e1e8853ffbb555c62d54d3b7ca230e794ea97c..6106d86cbf8b8fb759d6c9b6a918977ab74f276d 100644
 --- a/engine/client/sound/s_load.c
@@ -617,6 +751,20 @@ index aea8bb4aa09558f5dd7742e402f1cc066614076d..c4c6cd7ce78fb03124f03ce4eb9b8bb4
  		}
  		else
  		{
+diff --git a/engine/common/common.h b/engine/common/common.h
+index 965ccc35fd0fe11e31f4badba8989d694f69c7bb..c4a85c225d12065b214e21294c69045fad2c1785 100644
+--- a/engine/common/common.h
++++ b/engine/common/common.h
+@@ -805,6 +805,9 @@ void SV_ExecLoadGame( void );
+ void SV_ExecChangeLevel( void );
+ void CL_WriteMessageHistory( void );
+ void CL_Disconnect( void );
++struct playermove_s;
++void CofRunMove(struct playermove_s *move, qboolean server);
++qboolean CofCaptureConsole(void);
+ void CL_ClearEdicts( void );
+ void CL_Crashed( void );
+ char *SV_Serverinfo( void );
 diff --git a/engine/common/host.c b/engine/common/host.c
 index 810ad3a634a9ca4b5b1660958d70537620dee98d..73a4408b1c7374d1e8a82c8393a34d1ec85384aa 100644
 --- a/engine/common/host.c
@@ -726,6 +874,23 @@ index 64bc35e78d1c61e329f57bf3554823bba90e62c3..3a997255c1bb5a3016fbb4a2d5dcde79
  		Con_DPrintf( S_ERROR "%s: unable to find field %s\n", __func__, token );
  		return false;
  	}
+diff --git a/engine/common/sys_con.c b/engine/common/sys_con.c
+index 13035cff7b06f3c9a45f375c6ded6ce1bbc47187..4d39c0045a6685d4750631c2ea967db761976f5a 100644
+--- a/engine/common/sys_con.c
++++ b/engine/common/sys_con.c
+@@ -393,7 +393,11 @@ void GAME_EXPORT Con_Printf( const char *szFmt, ... )
+ {
+ 	va_list args;
+ 
+-	if( !host.allow_console )
++	if( !host.allow_console
++#if !XASH_DEDICATED
++		&& !CofCaptureConsole()
++#endif
++	)
+ 		return;
+ 
+ 	va_start( args, szFmt );
 diff --git a/engine/platform/posix/lib_posix.c b/engine/platform/posix/lib_posix.c
 index 3698d2e493c6a81843e79a9399037559189d74cc..f873f1eb041241670f4eea56b3734439437877b5 100644
 --- a/engine/platform/posix/lib_posix.c
@@ -762,21 +927,33 @@ index 3698d2e493c6a81843e79a9399037559189d74cc..f873f1eb041241670f4eea56b3734439
  #ifdef Platform_POSIX_LoadLibrary
  	return Platform_POSIX_LoadLibrary( dllname );
 diff --git a/engine/platform/sdl2/host_sdl2.c b/engine/platform/sdl2/host_sdl2.c
-index 1b7054d9638a07d1e112a9eedad90fa4d22c3200..fb618f38adce4f829e02279ed37ddc28e44e0c23 100644
+index 1b7054d9638a07d1e112a9eedad90fa4d22c3200..2987c1ea34f95daa2004df6a0d656fbf0afe6662 100644
 --- a/engine/platform/sdl2/host_sdl2.c
 +++ b/engine/platform/sdl2/host_sdl2.c
-@@ -190,6 +190,10 @@ static void SDLash_MouseEvent( SDL_MouseButtonEvent button )
+@@ -190,6 +190,12 @@ static void SDLash_MouseEvent( SDL_MouseButtonEvent button )
  	else
  		down = 1;
  
 +#if XASH_APPLE && !XASH_IOS
-+	if( host.mouse_visible && cls.key_dest == key_game && clgame.scrInfo.iWidth && clgame.scrInfo.iHeight )
++	if( CofCaptureConsole() )
++		Con_MouseMove( button.x * refState.scale_x, button.y * refState.scale_y );
++	else if( host.mouse_visible && cls.key_dest == key_game && clgame.scrInfo.iWidth && clgame.scrInfo.iHeight )
 +		VGui_MouseMove( button.x * refState.scale_x, button.y * refState.scale_y );
 +#endif
  	switch( button.button )
  	{
  	case SDL_BUTTON_LEFT:
-@@ -237,6 +241,52 @@ static void SDLash_InputEvent( SDL_TextInputEvent input )
+@@ -220,7 +226,8 @@ SDLash_InputEvent
+ */
+ static void SDLash_InputEvent( SDL_TextInputEvent input )
+ {
+-	VGui_ReportTextInput( input.text );
++	if( !CofCaptureConsole() )
++		VGui_ReportTextInput( input.text );
+ 
+ 	for( const char *text = input.text; *text; text++ )
+ 	{
+@@ -237,6 +244,52 @@ static void SDLash_InputEvent( SDL_TextInputEvent input )
  	}
  }
  
@@ -829,7 +1006,7 @@ index 1b7054d9638a07d1e112a9eedad90fa4d22c3200..fb618f38adce4f829e02279ed37ddc28
  static void SDLash_ActiveEvent( int gain )
  {
  #if XASH_SAILFISH
-@@ -250,8 +300,6 @@ static void SDLash_ActiveEvent( int gain )
+@@ -250,8 +303,6 @@ static void SDLash_ActiveEvent( int gain )
  			IN_ActivateMouse( );
  
  		host.force_draw_version_time = host.realtime + FORCE_DRAW_VERSION_TIME;
@@ -838,7 +1015,7 @@ index 1b7054d9638a07d1e112a9eedad90fa4d22c3200..fb618f38adce4f829e02279ed37ddc28
  	}
  	else
  	{
-@@ -264,8 +312,8 @@ static void SDLash_ActiveEvent( int gain )
+@@ -264,8 +315,8 @@ static void SDLash_ActiveEvent( int gain )
  		}
  
  		host.force_draw_version_time = host.realtime + 2.0;
@@ -848,7 +1025,7 @@ index 1b7054d9638a07d1e112a9eedad90fa4d22c3200..fb618f38adce4f829e02279ed37ddc28
  }
  
  /*
-@@ -395,20 +443,23 @@ static void SDLash_EventHandler( SDL_Event *event )
+@@ -395,20 +446,23 @@ static void SDLash_EventHandler( SDL_Event *event )
  		switch( event->window.event )
  		{
  		case SDL_WINDOWEVENT_MOVED:
@@ -875,7 +1052,7 @@ index 1b7054d9638a07d1e112a9eedad90fa4d22c3200..fb618f38adce4f829e02279ed37ddc28
  			break;
  		case SDL_WINDOWEVENT_FOCUS_GAINED:
  			SDLash_ActiveEvent( true );
-@@ -417,10 +468,22 @@ static void SDLash_EventHandler( SDL_Event *event )
+@@ -417,10 +471,22 @@ static void SDLash_EventHandler( SDL_Event *event )
  			SDLash_ActiveEvent( false );
  			break;
  		case SDL_WINDOWEVENT_RESIZED:
@@ -898,7 +1075,7 @@ index 1b7054d9638a07d1e112a9eedad90fa4d22c3200..fb618f38adce4f829e02279ed37ddc28
  			break;
  		default:
  			break;
-@@ -441,6 +504,11 @@ void Platform_RunEvents( void )
+@@ -441,6 +507,11 @@ void Platform_RunEvents( void )
  	while( host.status != HOST_CRASHED && !host.shutdown_issued && SDL_PollEvent( &event ) )
  		SDLash_EventHandler( &event );
  
@@ -1127,6 +1304,22 @@ index f9f4bce30450d795d27e604c15b5d2ed3358b668..8632051e381e4c81667f2960a56fdc9a
  		FBitSet( flags, SDL_WINDOW_FULLSCREEN ) ? S_YELLOW "fullscreen" :
  		S_CYAN "windowed" );
  	Con_Printf( "Window bordered: %s" S_DEFAULT "\n", FBitSet( flags, SDL_WINDOW_BORDERLESS ) ? S_RED "false" : S_GREEN "true" );
+diff --git a/engine/server/sv_pmove.c b/engine/server/sv_pmove.c
+index f146b9f786a86bd5f7afcb6eb30028cdf971b52b..8b15e9b0ea4bdd41b90bb1147739ce7e76b8a76c 100644
+--- a/engine/server/sv_pmove.c
++++ b/engine/server/sv_pmove.c
+@@ -969,7 +969,11 @@ void SV_RunCmd( sv_client_t *cl, usercmd_t *ucmd, int random_seed )
+ 	SV_SetupPMove( svgame.pmove, cl, ucmd, cl->physinfo );
+ 
+ 	// motor!
++#if XASH_DEDICATED
+ 	svgame.dllFuncs.pfnPM_Move( svgame.pmove, true );
++#else
++	CofRunMove( svgame.pmove, true );
++#endif
+ 
+ 	// copy results back to client
+ 	SV_FinishPMove( svgame.pmove, cl );
 diff --git a/engine/server/sv_save.c b/engine/server/sv_save.c
 index f9994a98bab820f4884bedc624d8af2c294d50b2..e6763c10c126bdffc73f679256fa9923e982af46 100644
 --- a/engine/server/sv_save.c

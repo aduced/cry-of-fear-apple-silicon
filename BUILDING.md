@@ -2,6 +2,8 @@
 
 This kit rebuilds the native macOS runtime for a local Steam installation of Cry of Fear. It contains the Cocoa launcher, original app icon and icon generator, four source patches, dependency pins and build scripts. Game data and Windows executables are excluded. Keep the Steam files available for gameplay.
 
+The [single-player mod menu](MOD_MENU.md) builds directly into the engine and game libraries. Keep the three `native/mod_*.h` files in the kit alongside the patches. See [the regression check](TESTING.md#preview-013-disk-image-and-mod-menu) to test a new app.
+
 ## Rebuild on an Apple Silicon Mac
 
 Start in a fresh checkout of this repository. The local target uses the macOS 27.2 SDK, Apple clang, Command Line Tools, Git, Python 3 and a native ARM64 shell. Allow several gigabytes of free space. Keep the enclosing directory in the same location throughout compilation. From the repository root, review the local scripts and run the following commands.

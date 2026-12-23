@@ -5,6 +5,7 @@ root = Path(__file__).resolve().parents[1]
 inputs = ["prepare.py", "check_waf.py", "ffmpeg-probe.c", "sources.lock.json",
           "verify-app.py", "video-build.sh", "port/LICENSE", "native/Game.icns",
           "native/GameIcon.c", "native/build.sh", "native/main.m", "native/package.sh", "native/dmg.sh",
+          "native/mod_catalog.h", "native/mod_menu.h", "native/mod_server.h",
           "patches/client.patch", "patches/engine.patch", "patches/freevgui.patch",
           "patches/mainui.patch"]
 

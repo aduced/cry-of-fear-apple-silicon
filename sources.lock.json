@@ -4,14 +4,14 @@
       "url": "https://github.com/SiemON-SMX/xash3d-fwgs-COF.git",
       "commit": "4b9ae129540b709b27d4bf5232fe58bffaf342a5",
       "patch": "patches/engine.patch",
-      "patched_tree": "086a94b9f699d5d8353d1231f913207540c53722"
+      "patched_tree": "b19d3edc224a02790a57b9144e9dbb4beacca185"
     },
     "client": {
       "url": "https://github.com/SiemON-SMX/hlsdk-portable.git",
       "commit": "80b400b437f1f619ef8acae5b665f1a0a0965ef4",
       "patch": "patches/client.patch",
-      "patched_tree": "a0e0745c5767a1cb9a616566a23d90714dcdfafe",
-      "runtime_tree": "01e8fb966e999dc4ba06b01858510c0d50d548af"
+      "patched_tree": "43cb108977fdc1ce0fc2699dd74e9c146995dbdd",
+      "runtime_tree": "0134f4566aa0b175f8c2b3d638ee09c68c6688c0"
     },
     "engine/3rdparty/mainui": {
       "url": "https://github.com/SiemON-SMX/mainui_cpp",

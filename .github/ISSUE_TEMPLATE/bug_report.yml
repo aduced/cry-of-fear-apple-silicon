@@ -1,5 +1,5 @@
 name: Report a problem
-description: Report a crash, setup issue or gameplay bug on Apple Silicon.
+description: Report a crash, setup issue, campaign bug or single-player menu problem.
 body:
   - type: markdown
     attributes:
@@ -8,7 +8,7 @@ body:
   - type: input
     id: system
     attributes:
-      label: Mac chip, macOS version and app version
+      label: macOS and app versions
     validations:
       required: true
   - type: input
@@ -25,6 +25,11 @@ body:
       description: Include the steps, what you expected and whether it happens every time.
     validations:
       required: true
+  - type: input
+    id: menu
+    attributes:
+      label: Mod menu options in use (optional)
+      description: If relevant, list the enabled F6 options or commands and whether the problem also occurs with all cheats off.
   - type: textarea
     id: log
     attributes:

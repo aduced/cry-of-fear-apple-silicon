@@ -1,18 +1,56 @@
-# Cry of Fear for Apple Silicon
+<p align="center">
+  <img src="docs/banner.svg" width="100%" alt="Cry of Fear for Apple Silicon">
+</p>
 
-Play the single-player campaign on an Apple Silicon Mac with a native ARM64 app. No Wine, Rosetta or developer tools are needed for gameplay.
+<p align="center">
+  <strong>Play the single-player campaign natively on your Mac.</strong><br>
+  Apple Silicon · macOS 27.2 or later · Free game files from Steam
+</p>
 
-**[Download the Mac DMG](https://github.com/aduced/cry-of-fear-apple-silicon/releases/download/v0.1.2/Cry-of-Fear-Apple-Silicon.dmg)** · [Release notes and checksum](https://github.com/aduced/cry-of-fear-apple-silicon/releases/tag/v0.1.2)
+<p align="center">
+  <a href="https://github.com/aduced/cry-of-fear-apple-silicon/releases/download/v0.1.3/Cry-of-Fear-Apple-Silicon.dmg"><img src="docs/download-mac.svg" width="258" alt="Download Cry of Fear for Mac as a DMG"></a><br>
+  <strong>Preview 0.1.3</strong> · <a href="https://github.com/aduced/cry-of-fear-apple-silicon/releases/tag/v0.1.3">Release notes</a> · <a href="https://github.com/aduced/cry-of-fear-apple-silicon/releases/download/v0.1.3/Cry-of-Fear-Apple-Silicon.dmg.sha256">SHA-256</a>
+</p>
 
-**Preview 0.1.2** · Apple Silicon · macOS 27.2 or later
+<p align="center">
+  <a href="docs/village.png"><img src="docs/village.png" width="32%" alt="An empty village street at dusk"></a>
+  <a href="docs/hallway.png"><img src="docs/hallway.png" width="32%" alt="First-person view down a dim apartment corridor"></a>
+  <a href="docs/lakeside.png"><img src="docs/lakeside.png" width="32%" alt="A wooden pier leading out across a lake"></a>
+</p>
+
+> **New in 0.1.3** · Press <kbd>F6</kbd> during play to open the [single-player mod menu](#single-player-mod-menu). All cheats start off.
 
 ## Install and play
 
-1. **Get the game.** Sign in to [Steam for Mac](https://store.steampowered.com/about/) and add [Cry of Fear](https://store.steampowered.com/app/223710/Cry_of_Fear/) to your library for free. The Steam store lists the Windows version. The app uses its original game files.
-2. **Install the app.** Open the DMG, drag **Cry of Fear** to **Applications**, then open it from there.
-3. **Download the files once.** Click **Copy Command & Open Steam**. In Steam’s **Console**, press **⌘V** and **Return**. When Steam says **Depot download complete**, go back to the app and click **Check Again**. Choose **New Game**.
+1. **Get the game.** Sign in to [Steam for Mac](https://store.steampowered.com/about/) and add [Cry of Fear](https://store.steampowered.com/app/223710/Cry_of_Fear/) to your library for free.
+2. **Install the app.** Open the [Mac DMG](https://github.com/aduced/cry-of-fear-apple-silicon/releases/download/v0.1.3/Cry-of-Fear-Apple-Silicon.dmg), drag **Cry of Fear** to **Applications**, then open it from there.
+3. **Download the files once.** Click **Copy Command & Open Steam**. In the Steam **Console**, press **⌘V** and **Return**. When Steam says **Depot download complete**, click **Check Again** in the app and choose **New Game**.
 
-**Already have the Steam files?** Skip the download. Click **Choose Folder** and select your **Cry of Fear** installation, **depot_223711**, or the **cryoffear** folder inside it. Keep that folder on your Mac.
+**Updating?** Quit the game and replace the app in Applications. Keep your Steam files and save folder.
+
+**Already have the Windows game files?** If the app asks, select **Choose Folder** and choose your **Cry of Fear** installation, **depot_223711** or the **cryoffear** folder inside it. Keep that folder on your Mac.
+
+## Single-player mod menu
+
+Start or load a local game. Once you have control, press <kbd>F6</kbd> to pause and open the menu. If macOS uses that key for a system function, try <kbd>Fn</kbd> + <kbd>F6</kbd>. Press <kbd>F6</kbd> or <kbd>Esc</kbd> to resume.
+
+<p align="center">
+  <img src="docs/single-player-menu.png" width="680" alt="The F6 menu on the Player tab with every cheat off and movement speed at 100%">
+</p>
+
+- **Player** lets you change movement speed, turn on god mode or noclip, keep stamina and ammo full, or restore health once.
+- **Visuals** can highlight enemies and pickups through walls, brighten the world or clear fog.
+- **Weapons & Items** lets you search 111 usable entries, including weapon aliases. Try typing `glock` to see the pistol, magazine and tactical light.
+- **Console** supports command history and Tab completion. Try `cof_list monster` for the 12 supported enemy types.
+- **Settings** includes **Reset all cheats**, which turns off the switches and returns movement speed to 100%.
+
+**Keep a separate save before experimenting.** Reset leaves inventory, health and world changes in place. Skipping a trigger with noclip can interrupt a puzzle.
+
+[Read the menu guide and command examples](MOD_MENU.md)
+
+## Setup help
+
+The app runs natively on ARM64. You can play without Wine, Rosetta or developer tools.
 
 <details>
 <summary>macOS says it can’t verify the developer</summary>
@@ -43,16 +81,10 @@ In Finder, press **⌘⇧G** and enter `~/Library/Application Support/Cry of Fea
 
 </details>
 
-## What changed in 0.1.2
-
-The café computer now shows what you type. Press **Tab** to switch fields and **Return** to log in, or use the mouse. This update also fixes keypad and phone input, keeps newly collected codes in your notebook across saves, and preserves ending unlocks when you quit.
-
-**Updating from an earlier preview?** Quit the game and replace the app in Applications. Keep your Steam files and save folder. If an old save is missing a clue, try loading a save from before you collected it.
-
 ## Preview status
 
-The native runtime loaded 83 maps in testing. A trigger-assisted run reached the first ending, and separate tests covered the other four routes. A complete unassisted playthrough is still pending. Some sound cues remain unverified. [See testing and known issues](TESTING.md).
+The app on the 0.1.3 disk image loaded 83 maps and passed a save-and-reload test. Earlier assisted runs reached all five ending routes. A complete unassisted playthrough and some sound cues still need verification. [See testing and known issues](TESTING.md).
 
-This is an unofficial community project. **Cry of Fear** is by Team Psykskallar. The download contains the runtime only. Original Steam content and player saves stay on your Mac.
+This is an unofficial community project. **Cry of Fear** is by Team Psykskallar. The DMG contains only the native runtime. Original Steam files and saves stay on your Mac.
 
-[Build from source](BUILDING.md) · [Credits and licenses](THIRD_PARTY.md) · [Report an issue](https://github.com/aduced/cry-of-fear-apple-silicon/issues/new)
+[Build from source](BUILDING.md) · [Credits and licenses](THIRD_PARTY.md) · [Report an issue](https://github.com/aduced/cry-of-fear-apple-silicon/issues/new?template=bug_report.yml)
